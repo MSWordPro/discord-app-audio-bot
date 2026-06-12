@@ -25,9 +25,12 @@ function ensureConfigDir() {
 }
 
 // ─── DPAPI helpers ────────────────────────────────────────────────────────────
+// The secret travels over stdin, never argv — command lines are readable by
+// any same-user process and end up in EDR/ETW logs.
 
 function encryptToken(plaintext) {
-  const out = execFileSync(HELPER, ['dpapi', 'encrypt', plaintext], {
+  const out = execFileSync(HELPER, ['dpapi', 'encrypt'], {
+    input: plaintext,
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -35,7 +38,8 @@ function encryptToken(plaintext) {
 }
 
 function decryptToken(base64) {
-  const out = execFileSync(HELPER, ['dpapi', 'decrypt', base64], {
+  const out = execFileSync(HELPER, ['dpapi', 'decrypt'], {
+    input: base64,
     encoding: 'utf8',
     windowsHide: true,
   });

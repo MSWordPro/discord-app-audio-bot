@@ -1,4 +1,3 @@
-console.log(">>> CAPTURE.JS LOADED <<<");
 'use strict';
 
 const { spawn } = require('child_process');
@@ -31,17 +30,34 @@ async function listProcesses() {
         reject(new Error(`Failed to parse process list: ${err.message}`));
       }
     });
+
+    child.on('error', err => {
+      if (err.code === 'ENOENT') {
+        reject(new Error(`Native helper not found at: ${HELPER}`));
+      } else {
+        reject(err);
+      }
+    });
   });
 }
 
 /**
  * Ask the helper to wait for a left‑click and return the window info.
+ * Pass timeoutMs to kill the picker and reject if nothing is clicked in time.
  */
-async function pickWindow() {
+async function pickWindow(timeoutMs = 0) {
   return new Promise((resolve, reject) => {
     const child = spawn(HELPER, ['pick-window'], { windowsHide: true });
 
     let stdout = '';
+    let timer = null;
+
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        try { child.kill(); } catch (_) {}
+        reject(new Error(`Timed out — no window clicked within ${Math.round(timeoutMs / 1000)} s`));
+      }, timeoutMs);
+    }
 
     child.stdout.on('data', chunk => stdout += chunk);
 
@@ -49,6 +65,7 @@ async function pickWindow() {
     child.stderr.on('data', chunk => process.stderr.write(chunk));
 
     child.on('close', code => {
+      if (timer) clearTimeout(timer);
       if (code !== 0) {
         return reject(new Error(`pick-window failed (exit ${code})`));
       }
@@ -60,6 +77,7 @@ async function pickWindow() {
     });
 
     child.on('error', err => {
+      if (timer) clearTimeout(timer);
       if (err.code === 'ENOENT') {
         reject(new Error(`Native helper not found at: ${HELPER}`));
       } else {
@@ -81,15 +99,22 @@ class CaptureSession extends EventEmitter {
   constructor() {
     super();
     this._proc = null;
+    this._stdout = null;
     this._active = false;
+    this._closed = false;
   }
 
   get active() {
     return this._active;
   }
 
+  // True once the helper process has exited ('close' has fired).
+  get closed() {
+    return this._closed;
+  }
+
   get stream() {
-    return this._proc?.stdout ?? null;
+    return this._stdout;
   }
 
   /**
@@ -98,6 +123,9 @@ class CaptureSession extends EventEmitter {
   start(pid, excludeTree = false) {
     if (this._active) {
       throw new Error('A capture session is already active. Call stop() first.');
+    }
+    if (this._closed) {
+      throw new Error('This capture session has already closed. Create a new one.');
     }
 
     const args = ['capture', '--pid', String(pid)];
@@ -109,6 +137,7 @@ class CaptureSession extends EventEmitter {
     });
 
     this._proc = child;
+    this._stdout = child.stdout;
     this._active = true;
 
     child.stderr.setEncoding('utf8');
@@ -127,6 +156,8 @@ class CaptureSession extends EventEmitter {
 
     child.on('close', code => {
       this._active = false;
+      this._closed = true;
+      this._proc = null;
       if (code !== 0 && code !== null) {
         this.emit(
           'error',
@@ -140,6 +171,8 @@ class CaptureSession extends EventEmitter {
 
     child.on('error', err => {
       this._active = false;
+      this._closed = true;
+      this._proc = null;
       if (err.code === 'ENOENT') {
         this.emit(
           'error',
@@ -151,6 +184,7 @@ class CaptureSession extends EventEmitter {
       } else {
         this.emit('error', err);
       }
+      this.emit('close');
     });
 
     return child.stdout;
@@ -158,22 +192,31 @@ class CaptureSession extends EventEmitter {
 
   /**
    * Stop the capture session gracefully.
+   * Returns a promise that resolves once the helper has exited
+   * (immediately if it already has — safe to await on any session).
    */
   stop() {
-    if (!this._proc) return;
-
-    try {
-      this._proc.stdin.end();
-    } catch (_) {}
+    if (this._closed || !this._proc) return Promise.resolve();
 
     const child = this._proc;
+    this._active = false;
 
-    setTimeout(() => {
+    const done = new Promise(resolve => this.once('close', resolve));
+
+    // Graceful: closing stdin signals the helper to exit; kill as fallback.
+    try { child.stdin.end(); } catch (_) {}
+    const killTimer = setTimeout(() => {
       try { child.kill(); } catch (_) {}
     }, 200);
+    killTimer.unref();
 
-    this._proc = null;
-    this._active = false;
+    // Never hang a caller even if 'close' somehow doesn't arrive.
+    const safety = new Promise(resolve => {
+      const t = setTimeout(resolve, 1500);
+      t.unref();
+    });
+
+    return Promise.race([done, safety]);
   }
 }
 

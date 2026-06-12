@@ -35,9 +35,9 @@ native\bin\AudioCapture.exe list-processes
 Expected: a JSON array of running processes, e.g. `[{"pid":1234,"name":"explorer",...}]`
 
 ```
-native\bin\AudioCapture.exe dpapi encrypt "hello"
+echo hello | native\bin\AudioCapture.exe dpapi encrypt
 ```
-Expected: a base64 string, e.g. `AQAAANCMnd8BFdERjHoAwE/Cl...`
+Expected: a base64 string, e.g. `AQAAANCMnd8BFdERjHoAwE/Cl...` (the payload travels over stdin, never argv)
 
 ---
 

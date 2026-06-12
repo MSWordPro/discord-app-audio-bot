@@ -39,8 +39,9 @@ Set-ExecutionPolicy Bypass -Scope Process
 1. Go to <https://discord.com/developers/applications> and click **New Application**.
 2. Name it (e.g. *App Audio Bot*), then open the **Bot** tab.
 3. Click **Reset Token** and copy the token somewhere safe.
-4. Under *Privileged Gateway Intents*, turn on **Server Members Intent** (needed to list guild members for voice channel resolution).
-5. Under **OAuth2 → URL Generator**, select scopes `bot` + `applications.commands` and permissions **Connect** + **Speak**. Copy the generated invite URL and open it to add the bot to your server.
+4. Under **OAuth2 → URL Generator**, select scopes `bot` + `applications.commands` and permissions **Connect** + **Speak**. Copy the generated invite URL and open it to add the bot to your server.
+
+> No privileged gateway intents are needed — leave *Server Members* and *Message Content* off.
 
 ---
 
@@ -100,6 +101,29 @@ npm start
 | `/leave` | Stop streaming and leave the channel. |
 | `/status` | Show current state (connected channel, source process, player status). |
 
+### Who can use the commands
+
+This bot streams audio from apps on the **host machine**, so commands are locked down:
+
+- All commands default to members with the **Administrator** permission (changeable per-server under *Server Settings → Integrations*).
+- For stricter control, add an allowlist to `%APPDATA%\DiscordAppAudioBot\config.json`:
+  ```json
+  "ownerIds": ["123456789012345678"]
+  ```
+  When `ownerIds` is set, **only** those Discord user IDs can run commands — even server admins are refused.
+
+---
+
+## Web UI
+
+`npm start` also serves a local control panel (join/leave, source picker, live log mirror). It binds to `127.0.0.1` only and requires a per-launch access key — open it via the exact URL printed at startup:
+
+```
+[ui] Web UI → http://localhost:3000/?key=…
+```
+
+Set `UI_PORT` to change the port. If the port is busy the bot keeps running without the UI.
+
 ---
 
 ## Troubleshooting
@@ -112,7 +136,7 @@ Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 
 **"No process with PID X found"** — The app was closed and reopened (new PID). Use `/source chrome.exe` to re-select it.
 
-**"Audio capture error: Mix format sample rate is 44100 Hz"** — Change your Windows audio output to 48000 Hz: right-click the speaker icon → *Sound settings* → *Output device properties* → *Advanced* → select **48000 Hz (DVD Quality)**.
+**Windows output not set to 48000 Hz?** — Not a problem: non-48 kHz mix formats (e.g. 44100 Hz) are detected and resampled automatically by the native helper.
 
 **"Could not connect to the voice channel"** — Ensure the bot has **Connect** and **Speak** permissions in that channel.
 
@@ -134,17 +158,22 @@ Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 ```
 src/
   index.js          — entry point, startup / graceful shutdown
+  core/
+    session.js      — AudioSessionService: single owner of the streaming session
   bot/
     client.js       — Discord.js client, shared state
-    events.js       — ready + interactionCreate wiring
+    events.js       — ready + interactionCreate wiring, command authorization
     deploy-commands.js
     commands/
-      join.js  leave.js  source.js  status.js
+      join.js  leave.js  source.js  status.js   (thin adapters over core/session)
   audio/
     capture.js      — manages AudioCapture.exe child process
-    pipeline.js     — PCM stream → Discord AudioResource
+    pipeline.js     — PCM stream → live buffer → Discord AudioResource
   config/
     config.js       — DPAPI token encryption, config CRUD
+  ui/
+    server.js       — local web UI (Express + WebSocket, token-gated)
+    actions.js      — web UI adapters over core/session
   wizard/
     wizard.js       — interactive setup wizard
 
@@ -159,4 +188,4 @@ native/
 
 **Audio path:** WASAPI process loopback (s16le, 48 kHz, stereo) → stdout pipe → Node.js `Readable` → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice.
 
-**Expected latency:** ~15–40 ms app-to-channel on a modern machine (WASAPI 10 ms buffer + Opus 20 ms frame + network).
+**Expected latency:** ~100–150 ms app-to-ear (60 ms jitter pre-buffer + Opus 20 ms frame + Discord forwarding + client-side buffering). Buffered audio is hard-capped at 400 ms — if the pipeline ever stalls, the oldest audio is dropped so latency can never ratchet up permanently.

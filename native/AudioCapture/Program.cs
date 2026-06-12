@@ -17,8 +17,8 @@ namespace AudioCapture
     //   capture --pid <n> [--exclude-tree]
     //                               → raw s16le stereo 48 kHz PCM on stdout
     //                               → STATUS:/ERROR: lines on stderr
-    //   dpapi encrypt <plaintext>   → base64-encoded ciphertext on stdout
-    //   dpapi decrypt <base64>      → plaintext on stdout
+    //   dpapi encrypt               → plaintext on stdin, base64 ciphertext on stdout
+    //   dpapi decrypt               → base64 on stdin, plaintext on stdout
     //
     internal static class Program
     {
@@ -199,17 +199,26 @@ namespace AudioCapture
 
         // ── dpapi ─────────────────────────────────────────────────────────────────
 
+        // The payload is read from stdin, NOT argv: command lines are visible to
+        // every same-user process (Win32_Process.CommandLine, ETW, Process
+        // Explorer), which would leak the very secret DPAPI is protecting.
         static int Dpapi(string[] args)
         {
-            if (args.Length < 2)
+            if (args.Length < 1)
             {
-                Console.Error.WriteLine("Usage: AudioCapture.exe dpapi encrypt <text>");
-                Console.Error.WriteLine("       AudioCapture.exe dpapi decrypt <base64>");
+                Console.Error.WriteLine("Usage: AudioCapture.exe dpapi encrypt   (plaintext on stdin)");
+                Console.Error.WriteLine("       AudioCapture.exe dpapi decrypt   (base64 on stdin)");
                 return 1;
             }
 
             string sub  = args[0].ToLowerInvariant();
-            string data = args[1];
+            string data = Console.In.ReadToEnd().Trim();
+
+            if (data.Length == 0)
+            {
+                Console.Error.WriteLine("ERROR: dpapi expects the payload on stdin.");
+                return 1;
+            }
 
             try
             {
@@ -256,8 +265,8 @@ namespace AudioCapture
             Console.Error.WriteLine("Usage:");
             Console.Error.WriteLine("  AudioCapture.exe list-processes");
             Console.Error.WriteLine("  AudioCapture.exe capture --pid <n> [--exclude-tree]");
-            Console.Error.WriteLine("  AudioCapture.exe dpapi encrypt <text>");
-            Console.Error.WriteLine("  AudioCapture.exe dpapi decrypt <base64>");
+            Console.Error.WriteLine("  AudioCapture.exe dpapi encrypt   (plaintext on stdin, base64 on stdout)");
+            Console.Error.WriteLine("  AudioCapture.exe dpapi decrypt   (base64 on stdin, plaintext on stdout)");
         }
     }
 }

@@ -1,25 +1,23 @@
 'use strict';
 
-const { SlashCommandBuilder, MessageFlags } = require('discord.js');
-const { state } = require('../client');
+const { SlashCommandBuilder, MessageFlags, PermissionFlagsBits } = require('discord.js');
+const { session } = require('../../core/session');
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('leave')
-    .setDescription('Stop streaming and leave the voice channel'),
+    .setDescription('Stop streaming and leave the voice channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
   async execute(interaction) {
-    if (!state.connection) {
-      return interaction.reply({ content: 'I am not in a voice channel.', flags: MessageFlags.Ephemeral });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+    try {
+      await session.leave();
+    } catch (err) {
+      return interaction.editReply(err.message);
     }
 
-    state.capture?.stop();
-    state.connection.destroy();
-
-    state.connection = null;
-    state.player     = null;
-    state.capture    = null;
-
-    await interaction.reply({ content: 'Left the voice channel and stopped capture.', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('Left the voice channel and stopped capture.');
   },
 };

@@ -272,6 +272,22 @@
 </div>
 
 <script>
+  // ── Access key ────────────────────────────────────────────────────────────
+  // The bot prints a per-launch URL containing ?key=…; remember it for this
+  // tab and strip it from the address bar.
+  const KEY = (() => {
+    const fromUrl = new URLSearchParams(location.search).get('key');
+    if (fromUrl) {
+      sessionStorage.setItem('uiKey', fromUrl);
+      history.replaceState(null, '', location.pathname);
+    }
+    return fromUrl || sessionStorage.getItem('uiKey') || '';
+  })();
+
+  function authHeaders(extra) {
+    return Object.assign({ 'Authorization': 'Bearer ' + KEY }, extra || {});
+  }
+
   // ── State ────────────────────────────────────────────────────────────────
   let currentPid = null;
   let allProcs   = [];
@@ -279,7 +295,7 @@
 
   // ── WebSocket ─────────────────────────────────────────────────────────────
   function connect() {
-    ws = new WebSocket('ws://' + location.host);
+    ws = new WebSocket('ws://' + location.host + '/?key=' + encodeURIComponent(KEY));
 
     ws.onopen = () => {
       addLog('info', '[ui] Connected to bot.');
@@ -407,7 +423,7 @@
       '<div class="modal-empty">Loading processes…</div>';
 
     try {
-      const r = await fetch('/api/processes');
+      const r = await fetch('/api/processes', { headers: authHeaders() });
       allProcs = await r.json();
       renderProcs(allProcs);
       document.getElementById('search-input').focus();
@@ -473,7 +489,7 @@
   async function post(url, body) {
     const r = await fetch(url, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body:    JSON.stringify(body),
     });
     return r.json();
@@ -488,8 +504,12 @@
   }
 
   // ── Boot ──────────────────────────────────────────────────────────────────
-  fetch('/api/status').then(r => r.json()).then(applyStatus).catch(() => {});
-  connect();
+  if (!KEY) {
+    addLog('error', '[ui] No access key — open the web UI via the exact URL printed in the bot console.');
+  } else {
+    fetch('/api/status', { headers: authHeaders() }).then(r => r.json()).then(applyStatus).catch(() => {});
+    connect();
+  }
 </script>
 </body>
 </html>

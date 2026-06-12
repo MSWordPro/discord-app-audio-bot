@@ -1,60 +1,126 @@
 'use strict';
 
-const { Transform } = require('stream');
+const { Readable, Transform } = require('stream');
 const {
   createAudioResource,
   StreamType,
   createAudioPlayer,
-  AudioPlayerStatus,
   VoiceConnectionStatus,
   entersState,
 } = require('@discordjs/voice');
 
-// 48 kHz stereo s16le = 192 bytes per millisecond
+// 48 kHz stereo s16le = 192 bytes per millisecond, 4 bytes per sample frame
 const BYTES_PER_MS = 48 * 2 * 2;
+const FRAME_BYTES  = 4;
 
-// Pre-buffers this many ms of PCM before allowing data through.
-// Absorbs WASAPI scheduling jitter without audible latency for a music bot.
-const JITTER_BUFFER_MS  = 200;
-const JITTER_BUFFER_BYTES = BYTES_PER_MS * JITTER_BUFFER_MS; // 38 400 bytes
+// Pre-buffers this many ms of PCM before allowing data through —
+// absorbs WASAPI scheduling jitter. Paid once as standing latency.
+const PREBUFFER_MS    = 60;
+const PREBUFFER_BYTES = BYTES_PER_MS * PREBUFFER_MS;
 
-// Holds PCM until JITTER_BUFFER_BYTES are accumulated, then switches to passthrough.
-// Resets automatically if the stream restarts (hot-swap creates a new instance each time).
-function createJitterBuffer() {
-  const chunks = [];
-  let bufferedBytes = 0;
-  let flowing = false;
+// Hard cap on buffered audio. If the consumer stalls (voice reconnect,
+// event-loop hiccup) we drop the OLDEST audio instead of queueing it, so a
+// stall can never permanently ratchet up latency. A live stream drops, never queues.
+const MAX_BUFFER_MS    = 400;
+const MAX_BUFFER_BYTES = BYTES_PER_MS * MAX_BUFFER_MS;
 
-  return new Transform({
-    highWaterMark: JITTER_BUFFER_BYTES * 4,
-    transform(chunk, _enc, cb) {
-      if (flowing) {
-        cb(null, chunk);
-        return;
-      }
-      chunks.push(chunk);
-      bufferedBytes += chunk.length;
-      if (bufferedBytes >= JITTER_BUFFER_BYTES) {
-        flowing = true;
-        this.push(Buffer.concat(chunks));
-        chunks.length = 0;
-      }
-      cb();
-    },
-    flush(cb) {
-      if (chunks.length > 0) this.push(Buffer.concat(chunks));
-      cb();
+// Live source adapter: consumes the capture pipe in flowing mode (so the C#
+// helper is never blocked on a full pipe) and exposes a Readable for the
+// Opus encoder. Holds at most MAX_BUFFER_BYTES; drops oldest when exceeded.
+// All queued chunks are kept aligned to whole 4-byte sample frames so a drop
+// can never shear a frame (which would corrupt every sample after it).
+function createLiveBuffer(pcmStream) {
+  const queue = [];
+  let queuedBytes  = 0;
+  let carry        = null;   // partial frame awaiting completion
+  let flowing      = false;  // becomes true once the pre-buffer has filled
+  let pulling      = false;  // downstream wants data
+  let ended        = false;
+  let droppedBytes = 0;
+  let lastDropLog  = 0;
+
+  const out = new Readable({
+    highWaterMark: PREBUFFER_BYTES,
+    read() {
+      pulling = true;
+      drain();
     },
   });
+
+  function drain() {
+    while (pulling && queue.length > 0) {
+      const chunk = queue.shift();
+      queuedBytes -= chunk.length;
+      pulling = out.push(chunk);
+    }
+    if (ended && queue.length === 0) out.push(null);
+  }
+
+  function dropOldest() {
+    let toDrop = queuedBytes - MAX_BUFFER_BYTES;
+    if (toDrop <= 0) return;
+    // Round to whole frames so alignment is preserved.
+    toDrop -= toDrop % FRAME_BYTES;
+
+    let dropped = 0;
+    while (dropped < toDrop && queue.length > 0) {
+      const head = queue[0];
+      const remaining = toDrop - dropped;
+      if (head.length <= remaining) {
+        queue.shift();
+        dropped += head.length;
+      } else {
+        const cut = remaining - (remaining % FRAME_BYTES);
+        if (cut === 0) break;
+        queue[0] = head.subarray(cut);
+        dropped += cut;
+      }
+    }
+    queuedBytes  -= dropped;
+    droppedBytes += dropped;
+
+    const now = Date.now();
+    if (now - lastDropLog > 5000) {
+      console.warn(`[pipeline] dropped ${Math.round(droppedBytes / BYTES_PER_MS)} ms of stale audio to stay live`);
+      droppedBytes = 0;
+      lastDropLog  = now;
+    }
+  }
+
+  pcmStream.on('data', chunk => {
+    // Re-align to whole sample frames before queueing.
+    if (carry) {
+      chunk = Buffer.concat([carry, chunk]);
+      carry = null;
+    }
+    const rem = chunk.length % FRAME_BYTES;
+    if (rem !== 0) {
+      carry = chunk.subarray(chunk.length - rem);
+      chunk = chunk.subarray(0, chunk.length - rem);
+    }
+    if (chunk.length === 0) return;
+
+    queue.push(chunk);
+    queuedBytes += chunk.length;
+    if (queuedBytes > MAX_BUFFER_BYTES) dropOldest();
+
+    if (!flowing && queuedBytes >= PREBUFFER_BYTES) flowing = true;
+    if (flowing) drain();
+  });
+
+  pcmStream.on('end',   () => { ended = true; drain(); });
+  pcmStream.on('close', () => { ended = true; drain(); });
+  pcmStream.on('error', err => out.destroy(err));
+
+  return out;
 }
 
-// Diagnostic tap: logs KB/3s and peak amplitude so we can verify audio is flowing.
+// Diagnostic tap (opt-in via DEBUG_AUDIO=1): logs KB/3s and peak amplitude.
 function createDiagTap() {
   let windowBytes = 0;
   let windowPeak  = 0;
 
   const tap = new Transform({
-    highWaterMark: JITTER_BUFFER_BYTES * 2,
     transform(chunk, _enc, cb) {
       windowBytes += chunk.length;
       for (let i = 0; i + 1 < chunk.length; i += 2) {
@@ -80,14 +146,13 @@ function createDiagTap() {
 }
 
 // Creates a Discord AudioResource from a raw PCM Readable stream.
-// Pipeline: pcmStream → jitter buffer (200 ms pre-fill) → diag tap → Opus encoder
+// Pipeline: pcmStream → live buffer (60 ms pre-fill, 400 ms drop-oldest cap) → Opus encoder
 // The stream must be s16le, 48 kHz, 2-channel (what AudioCapture.exe produces).
 function createPcmResource(pcmStream) {
-  const jitter = createJitterBuffer();
-  const tap    = createDiagTap();
-  pcmStream.pipe(jitter).pipe(tap);
+  let source = createLiveBuffer(pcmStream);
+  if (process.env.DEBUG_AUDIO) source = source.pipe(createDiagTap());
 
-  return createAudioResource(tap, {
+  return createAudioResource(source, {
     inputType: StreamType.Raw,
     inlineVolume: false,
     silencePaddingFrames: 10,
@@ -124,19 +189,25 @@ async function waitForReady(connection, timeoutMs = 30_000) {
 }
 
 // Wires a capture stream into a voice connection.
-// Returns a player so callers can monitor status.
+// Returns { player, subscription } so the session owner can manage both.
 function attachCaptureToConnection(connection, pcmStream) {
-  const player   = createAudioPlayer();
+  // WASAPI loopback only delivers packets while the source app renders audio —
+  // pausing Spotify starves the encoder. With the default maxMissedFrames (5)
+  // the player would permanently stop after ~100 ms of that, so effectively
+  // disable the limit and let the player wait out underruns instead.
+  const player = createAudioPlayer({
+    behaviors: { maxMissedFrames: Number.MAX_SAFE_INTEGER },
+  });
   const resource = createPcmResource(pcmStream);
 
   player.play(resource);
-  connection.subscribe(player);
+  const subscription = connection.subscribe(player);
 
   player.on('error', err => {
     console.error('[pipeline] player error:', err.message);
   });
 
-  return player;
+  return { player, subscription };
 }
 
 module.exports = { createPcmResource, waitForReady, attachCaptureToConnection };

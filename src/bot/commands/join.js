@@ -1,16 +1,15 @@
 'use strict';
 
-const { SlashCommandBuilder, ChannelType, MessageFlags } = require('discord.js');
-const { joinVoiceChannel, VoiceConnectionStatus } = require('@discordjs/voice');
+const { SlashCommandBuilder, ChannelType, MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { state } = require('../client');
-const { CaptureSession } = require('../../audio/capture');
-const { waitForReady, attachCaptureToConnection } = require('../../audio/pipeline');
+const { session } = require('../../core/session');
 const { loadConfig } = require('../../config/config');
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('join')
     .setDescription('Join a voice channel and start streaming audio')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addChannelOption(opt =>
       opt.setName('channel')
         .setDescription('Voice channel to join (defaults to config channel)')
@@ -50,83 +49,16 @@ module.exports = {
         'I am missing **Connect** or **Speak** permissions in that channel.'
       );
 
-    if (!state.targetPid)
-      return interaction.editReply(
-        'No audio source selected. Use `/source <app>` first.'
-      );
-
-    // Disconnect any existing session
-    if (state.connection) {
-      state.capture?.stop();
-      state.connection.destroy();
-      state.connection = null;
-      state.player = null;
-      state.capture = null;
-    }
-
-    const session = new CaptureSession();
-    let pcmStream;
-
-    session.on('error', err => {
-      if (state.capture !== session) return;
-      console.error('[capture]', err.message);
-      try {
-        interaction.followUp({
-          content: `Audio capture error: ${err.message}`,
-          flags: MessageFlags.Ephemeral
-        });
-      } catch (_) {}
-      session.stop();
-      if (state.connection) {
-        state.connection.destroy();
-        state.connection = null;
-      }
-    });
-
-    session.on('status', msg => console.log('[capture]', msg));
-
     try {
-      pcmStream = session.start(state.targetPid);
+      await session.join(channel, {
+        notify: err => interaction.followUp({
+          content: `Audio capture error: ${err.message} — stopped streaming and left the channel.`,
+          flags: MessageFlags.Ephemeral,
+        }).catch(() => {}),
+      });
     } catch (err) {
-      state.targetPid = null;
-      state.targetName = null;
-      return interaction.editReply(`Failed to start capture: ${err.message}`);
+      return interaction.editReply(`Could not start streaming: ${err.message}`);
     }
-
-    const connection = joinVoiceChannel({
-      channelId: channel.id,
-      guildId: channel.guild.id,
-      adapterCreator: channel.guild.voiceAdapterCreator,
-      selfDeaf: false,
-      selfMute: false,
-    });
-
-    try {
-      await waitForReady(connection);
-    } catch (err) {
-      session.stop();
-      return interaction.editReply(err.message);
-    }
-
-    const player = attachCaptureToConnection(connection, pcmStream);
-
-    state.connection = connection;
-    state.player = player;
-    state.capture = session;
-
-    // FIXED: Only wipe state on *real* disconnects
-    connection.on('stateChange', (oldState, newState) => {
-      if (
-        newState.status === VoiceConnectionStatus.Disconnected &&
-        newState.reason === 'websocket_close'
-      ) {
-        console.log('[voice] Hard disconnect — cleaning up');
-        session.stop();
-        state.connection = null;
-        state.player = null;
-        state.capture = null;
-      }
-    });
 
     await interaction.editReply(
       `Now streaming **${state.targetName ?? `PID ${state.targetPid}`}** in **${channel.name}**.`

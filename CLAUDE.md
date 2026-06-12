@@ -22,20 +22,23 @@ The repo ships **source only** for the helper. `AudioCapture.exe` must be at `na
 ```
 src/
   index.js              entry point, startup / graceful shutdown
+  core/session.js       AudioSessionService — SINGLE owner of the streaming session
+                        (join/leave/hot-swap/disconnect cleanup, serialized via a
+                        promise queue; commands and web UI are thin adapters)
   bot/
-    client.js           discord.js client + shared state
-    events.js           ready + interactionCreate wiring
+    client.js           discord.js client + shared state (session.js is the only writer)
+    events.js           ready + interactionCreate wiring + command authorization
     deploy-commands.js / delete-commands.js / delete-global-commands.js
     commands/           join.js  leave.js  source.js  status.js
   audio/
-    capture.js          manages the AudioCapture.exe child process
-    pipeline.js         PCM stream -> @discordjs/voice AudioResource
-  config/config.js      DPAPI token encryption + config CRUD
+    capture.js          manages the AudioCapture.exe child process (awaitable stop())
+    pipeline.js         PCM stream -> bounded live buffer -> @discordjs/voice AudioResource
+  config/config.js      DPAPI token encryption + config CRUD (secret via stdin, never argv)
   wizard/wizard.js      interactive setup wizard
   ui/                   server.js + actions.js + public/index.html (local web UI)
 ```
 
-**Audio path:** WASAPI process loopback (s16le, 48kHz, stereo) → stdout pipe → Node `Readable` → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice. ~15–40ms app-to-channel latency.
+**Audio path:** WASAPI process loopback (s16le, 48kHz, stereo) → stdout pipe → Node `Readable` → bounded live buffer (60ms pre-fill, 400ms drop-oldest cap) → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice. ~100–150ms app-to-ear latency; stalls drop oldest audio instead of adding permanent delay. Set `DEBUG_AUDIO=1` for pipeline diagnostics.
 
 ## Slash commands
 
@@ -44,12 +47,14 @@ src/
 ## Config & secrets
 
 - Config: `%APPDATA%\DiscordAppAudioBot\config.json`.
-- Bot token is encrypted with **Windows DPAPI**, tied to the Windows user account that ran `setup` — switching accounts requires re-running `npm run setup`.
-- Discord setup: enable **Server Members Intent**; OAuth2 scopes `bot` + `applications.commands` with **Connect** + **Speak**.
+- Bot token is encrypted with **Windows DPAPI**, tied to the Windows user account that ran `setup` — switching accounts requires re-running `npm run setup`. The secret travels to the helper over **stdin**, never argv.
+- Discord setup: OAuth2 scopes `bot` + `applications.commands` with **Connect** + **Speak**. No privileged intents.
+- Commands require **Administrator** by default; an optional `ownerIds` array in config.json restricts them to specific user IDs.
+- The web UI (`127.0.0.1:3000`, override with `UI_PORT`) requires the per-launch `?key=` URL printed at startup; Host/Origin are validated against localhost.
 
 ## Gotchas
 
 - **PID changes when the target app restarts** → "No process with PID X found". Re-run `/source chrome.exe`.
-- Windows output **must be 48000 Hz** — a 44100 Hz mix format errors out (Sound settings → Output device → Advanced → 48000 Hz).
+- Non-48 kHz mix formats (e.g. 44100 Hz) are resampled automatically by the helper — no Windows sound-settings change needed.
 - `ActivateAudioInterface failed: 0x88890004` = the target process has no active audio session; make it play a sound first.
 - PowerShell execution policy can block npm: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.

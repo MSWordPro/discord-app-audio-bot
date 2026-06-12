@@ -12,15 +12,19 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
-    "@discordjs/voice": "latest",
+    "@discordjs/voice": "^0.19.2",
     "chalk": "4.1.2",
-    "discord.js": "latest",
+    "discord.js": "^14.26.4",
     "express": "^4.18.2",
     "inquirer": "^8.2.7",
     "libsodium-wrappers": "^0.7.15",
     "opusscript": "0.0.8",
     "prism-media": "^1.3.5",
+    "sodium-native": "^5.1.0",
     "ws": "^8.14.2"
+  },
+  "optionalDependencies": {
+    "@discordjs/opus": "^0.10.0"
   },
   "keywords": [
     "discord",

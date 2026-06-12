@@ -1,6 +1,6 @@
 'use strict';
 
-const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder, MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { AudioPlayerStatus } = require('@discordjs/voice');
 const { state } = require('../client');
 const os = require('os');
@@ -8,7 +8,8 @@ const os = require('os');
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('status')
-    .setDescription('Show bot streaming status'),
+    .setDescription('Show bot streaming status')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
   async execute(interaction) {
     const inChannel = state.connection != null;

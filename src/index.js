@@ -25,6 +25,12 @@ if (args.includes('--setup')) {
 }
 
 async function startBot() {
+  // A long-running streaming bot must not die because one fire-and-forget
+  // promise (e.g. an expired Discord interaction token) rejected unhandled.
+  process.on('unhandledRejection', err => {
+    console.error('[fatal-averted] Unhandled promise rejection:', err);
+  });
+
   // libsodium-wrappers loads a WebAssembly module asynchronously.
   // @discordjs/voice needs it ready before it can encrypt voice UDP packets;
   // without this await the voice connection handshake silently stalls.
@@ -33,6 +39,7 @@ async function startBot() {
 
   const { createClient, state } = require('./bot/client');
   const { registerEvents }      = require('./bot/events');
+  const { session }             = require('./core/session');
   const { getToken, loadConfig, configExists } = require('./config/config');
 
   if (!configExists()) {
@@ -61,26 +68,27 @@ async function startBot() {
   if (cfg.targetProcessName) {
     const { listProcesses } = require('./audio/capture');
     listProcesses()
-      .then(procs => {
+      .then(async procs => {
         const name  = cfg.targetProcessName.toLowerCase();
         const match = procs.find(p => p.name.toLowerCase() === name);
         if (match) {
-          state.targetPid  = match.pid;
-          state.targetName = match.title || match.name;
+          await session.setTarget(match.pid, match.title || match.name);
           console.log(`Auto-resolved source: ${state.targetName} (PID ${state.targetPid})`);
         } else {
           console.warn(`Saved process "${cfg.targetProcessName}" is not running.`);
           console.warn('Open the app, then use /source to re-select it.');
         }
       })
-      .catch(() => {});
+      .catch(err => console.warn('Could not auto-resolve saved source:', err.message));
   }
 
   // ── Graceful shutdown ────────────────────────────────────────────────────────
-  function shutdown(signal) {
+  let shuttingDown = false;
+  async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`\n${signal} received — shutting down gracefully…`);
-    if (state.capture)    state.capture.stop();
-    if (state.connection) state.connection.destroy();
+    await session.destroy();
     client.destroy();
     process.exit(0);
   }

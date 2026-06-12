@@ -4,12 +4,49 @@ const express    = require('express');
 const { WebSocketServer } = require('ws');
 const http       = require('http');
 const path       = require('path');
+const crypto     = require('crypto');
 const { state }  = require('../bot/client');
 const { listProcesses } = require('../audio/capture');
 const { loadConfig }    = require('../config/config');
 const { setBotClient, joinChannel, leaveChannel, setSource } = require('./actions');
 
-const PORT = 3000;
+const PORT = Number(process.env.UI_PORT) || 3000;
+
+// ── Access control ───────────────────────────────────────────────────────────
+// The UI can drive the bot and mirror the console, so even though it only
+// binds to 127.0.0.1 it must not be reachable by arbitrary web pages (DNS
+// rebinding) or other local users' scripts. Three layers:
+//   1. Host header must be a localhost form of our port (kills DNS rebinding).
+//   2. Origin header, when present, must match the same (kills CSRF).
+//   3. /api and the WebSocket require a per-launch bearer token that is only
+//      printed to the bot console as part of the UI URL.
+const AUTH_TOKEN = crypto.randomBytes(24).toString('base64url');
+
+const ALLOWED_HOSTS = new Set([
+  `localhost:${PORT}`,
+  `127.0.0.1:${PORT}`,
+  `[::1]:${PORT}`,
+]);
+
+function hostAllowed(host) {
+  return typeof host === 'string' && ALLOWED_HOSTS.has(host.toLowerCase());
+}
+
+function originAllowed(origin) {
+  try {
+    const url = new URL(origin);
+    return url.protocol === 'http:' && hostAllowed(url.host);
+  } catch {
+    return false;
+  }
+}
+
+function tokenMatches(candidate) {
+  if (typeof candidate !== 'string' || candidate.length === 0) return false;
+  const a = crypto.createHash('sha256').update(candidate).digest();
+  const b = crypto.createHash('sha256').update(AUTH_TOKEN).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 // Set of connected WebSocket clients
 const wsClients = new Set();
@@ -70,6 +107,7 @@ function getStatus() {
 }
 
 function broadcastStatus() {
+  if (wsClients.size === 0) return;
   broadcast({ type: 'status', ...getStatus() });
 }
 
@@ -81,9 +119,30 @@ function startUiServer(client) {
 
   const app    = express();
   const server = http.createServer(app);
-  const wss    = new WebSocketServer({ server });
+  const wss    = new WebSocketServer({ noServer: true });
+
+  // Host/Origin validation on everything, including static files.
+  app.use((req, res, next) => {
+    if (!hostAllowed(req.headers.host)) return res.status(403).send('Forbidden');
+    if (req.headers.origin && !originAllowed(req.headers.origin))
+      return res.status(403).send('Forbidden');
+    next();
+  });
 
   app.use(express.json());
+
+  // Bearer token on the whole API.
+  app.use('/api', (req, res, next) => {
+    const auth   = req.headers.authorization ?? '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    if (!tokenMatches(bearer)) {
+      return res.status(401).json({
+        error: 'Unauthorized — open the web UI via the exact URL printed in the bot console.',
+      });
+    }
+    next();
+  });
+
   app.use(express.static(path.join(__dirname, 'public')));
 
   // ── REST API ────────────────────────────────────────────────────────────────
@@ -114,9 +173,9 @@ function startUiServer(client) {
     }
   });
 
-  app.post('/api/leave', (_req, res) => {
+  app.post('/api/leave', async (_req, res) => {
     try {
-      const message = leaveChannel();
+      const message = await leaveChannel();
       broadcastStatus();
       res.json({ ok: true, message });
     } catch (err) {
@@ -136,7 +195,24 @@ function startUiServer(client) {
     }
   });
 
-  // ── WebSocket ───────────────────────────────────────────────────────────────
+  // ── WebSocket (token + Host/Origin checked at upgrade) ─────────────────────
+  server.on('upgrade', (req, socket, head) => {
+    let ok = false;
+    try {
+      ok = hostAllowed(req.headers.host) &&
+           (!req.headers.origin || originAllowed(req.headers.origin)) &&
+           tokenMatches(new URL(req.url, 'http://localhost').searchParams.get('key') ?? '');
+    } catch { ok = false; }
+
+    if (!ok) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
+  });
+
   wss.on('connection', ws => {
     wsClients.add(ws);
     // Send current state immediately on connect
@@ -145,11 +221,21 @@ function startUiServer(client) {
     ws.on('error', () => wsClients.delete(ws));
   });
 
-  // Push status updates every 2 s so Discord-command changes appear in the UI too
-  setInterval(broadcastStatus, 2000);
+  // The UI is a convenience — it must never take the bot down with it.
+  server.on('error', err => {
+    if (err.code === 'EADDRINUSE') {
+      _warn(`[ui] Port ${PORT} is already in use — web UI disabled. ` +
+            'Set UI_PORT to use a different port.');
+    } else {
+      _error('[ui] Web UI failed to start:', err.message);
+    }
+  });
 
   server.listen(PORT, '127.0.0.1', () => {
-    _log(`[ui] Web UI → http://localhost:${PORT}`);
+    // Push status updates every 2 s so Discord-command changes appear in the UI too
+    setInterval(broadcastStatus, 2000);
+    _log(`[ui] Web UI → http://localhost:${PORT}/?key=${AUTH_TOKEN}`);
+    _log('[ui] The key changes every launch — open the UI via that exact URL.');
   });
 }
 

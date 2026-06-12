@@ -69,7 +69,7 @@ async function collectToken() {
 
   info('Create a bot at https://discord.com/developers/applications');
   info('Then: Bot → Reset Token → copy the token below.');
-  info('Enable "Server Members Intent" and "Message Content Intent" if needed.');
+  info('No privileged gateway intents are needed — leave them all off.');
   console.log();
 
   // Show existing token hint if any
