@@ -1,0 +1,13 @@
+node_modules/
+*.log
+.env
+
+# Native helper binaries — the repo ships source only (see BUILD.md).
+# Build with `dotnet publish` or download from Releases; .gitkeep keeps the dir.
+native.zip
+native/bin/*.exe
+*.pdb
+
+# C# build artifacts
+native/AudioCapture/bin/
+native/AudioCapture/obj/

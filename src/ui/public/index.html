@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Discord Audio Bot</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-0: #111214;
+      --bg-1: #1e1f22;
+      --bg-2: #2b2d31;
+      --bg-3: #313338;
+      --border: #1e1f22;
+      --text-primary: #dcddde;
+      --text-muted: #80848e;
+      --text-bright: #f2f3f5;
+      --green: #23a55a;
+      --red: #da373c;
+      --red-hover: #a12828;
+      --blue: #5865f2;
+      --blue-hover: #4752c4;
+      --secondary: #4e5058;
+      --secondary-hover: #6d6f78;
+      --log-error: #f87171;
+      --log-warn: #fbbf24;
+      --log-dim: #4e5058;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-1);
+      color: var(--text-primary);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      overflow: hidden;
+    }
+
+    /* ── Layout ── */
+    #app {
+      display: grid;
+      grid-template-rows: auto auto auto 1fr;
+      height: 100vh;
+    }
+
+    /* ── Header ── */
+    header {
+      background: var(--bg-2);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header .logo { font-size: 20px; line-height: 1; }
+    header h1 { font-size: 15px; font-weight: 600; color: var(--text-bright); }
+    header .badge {
+      margin-left: auto;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: 12px;
+      background: var(--secondary);
+      color: var(--text-primary);
+      transition: background 0.2s, color 0.2s;
+    }
+    header .badge.streaming { background: var(--green); color: #fff; }
+    header .badge.connected { background: #3ba55d; color: #fff; }
+
+    /* ── Status strip ── */
+    #status-strip {
+      background: var(--bg-2);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      gap: 28px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .status-item { display: flex; align-items: center; gap: 6px; }
+    .status-item .label { color: var(--text-muted); }
+    .status-item .value { color: var(--text-primary); font-weight: 500; }
+    .status-item .value.none { color: var(--text-muted); font-style: italic; font-weight: 400; }
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--secondary);
+      flex-shrink: 0;
+    }
+    .dot.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+
+    /* ── Controls ── */
+    #controls {
+      background: var(--bg-3);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      border: none;
+      border-radius: 4px;
+      padding: 7px 18px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary  { background: var(--blue);      color: #fff; }
+    .btn-primary:hover:not(:disabled)  { background: var(--blue-hover); }
+    .btn-danger   { background: var(--red);       color: #fff; }
+    .btn-danger:hover:not(:disabled)   { background: var(--red-hover); }
+    .btn-secondary { background: var(--secondary); color: var(--text-primary); }
+    .btn-secondary:hover:not(:disabled){ background: var(--secondary-hover); }
+    .btn-ghost    { background: transparent; color: var(--text-muted); margin-left: auto; font-size: 12px; }
+    .btn-ghost:hover:not(:disabled)    { color: var(--text-primary); }
+
+    /* ── Log ── */
+    #log {
+      overflow-y: auto;
+      padding: 10px 20px 16px;
+      font-family: 'Consolas', 'Cascadia Code', monospace;
+      font-size: 12.5px;
+      line-height: 1.65;
+      background: var(--bg-1);
+    }
+    #log::-webkit-scrollbar { width: 6px; }
+    #log::-webkit-scrollbar-track { background: transparent; }
+    #log::-webkit-scrollbar-thumb { background: var(--secondary); border-radius: 3px; }
+
+    .log-entry { display: flex; gap: 8px; }
+    .log-ts { color: var(--text-muted); flex-shrink: 0; user-select: none; }
+    .log-text { word-break: break-word; }
+    .log-entry.error .log-text { color: var(--log-error); }
+    .log-entry.warn  .log-text { color: var(--log-warn); }
+    .log-entry.dim   .log-text { color: var(--log-dim); }
+
+    /* ── Source picker modal ── */
+    #modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.75);
+      z-index: 100;
+      align-items: center;
+      justify-content: center;
+    }
+    #modal-backdrop.open { display: flex; }
+
+    #modal {
+      background: var(--bg-2);
+      border-radius: 8px;
+      width: 500px;
+      max-width: 90vw;
+      max-height: 75vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 16px 20px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-bright);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-close {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 18px;
+      cursor: pointer;
+      padding: 0;
+      line-height: 1;
+    }
+    .modal-close:hover { color: var(--text-primary); }
+    .modal-search { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+    .modal-search input {
+      width: 100%;
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--text-primary);
+      padding: 8px 12px;
+      font-size: 13px;
+      outline: none;
+      font-family: inherit;
+    }
+    .modal-search input:focus { border-color: var(--blue); }
+    .modal-search input::placeholder { color: var(--text-muted); }
+
+    #process-list { overflow-y: auto; flex: 1; }
+    #process-list::-webkit-scrollbar { width: 6px; }
+    #process-list::-webkit-scrollbar-track { background: transparent; }
+    #process-list::-webkit-scrollbar-thumb { background: var(--secondary); border-radius: 3px; }
+
+    .process-item {
+      padding: 10px 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .process-item:hover { background: var(--bg-3); }
+    .process-item.active { background: #3c4270; }
+    .process-name { font-weight: 500; font-size: 13px; color: var(--text-bright); }
+    .process-exe  { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .process-pid  { font-family: monospace; font-size: 12px; color: var(--text-muted); flex-shrink: 0; }
+    .modal-empty  { padding: 20px 16px; color: var(--text-muted); text-align: center; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Header -->
+  <header>
+    <span class="logo">&#127925;</span>
+    <h1>Discord Audio Bot</h1>
+    <span class="badge" id="badge">Disconnected</span>
+  </header>
+
+  <!-- Status strip -->
+  <div id="status-strip">
+    <div class="status-item">
+      <span class="label">Source</span>
+      <span class="value none" id="st-source">None selected</span>
+    </div>
+    <div class="status-item">
+      <span class="label">Channel</span>
+      <span class="value none" id="st-channel">—</span>
+    </div>
+    <div class="status-item">
+      <div class="dot" id="st-dot"></div>
+      <span id="st-streaming">Idle</span>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div id="controls">
+    <button class="btn-primary"    id="btn-join"   onclick="doJoin()">Join</button>
+    <button class="btn-danger"     id="btn-leave"  onclick="doLeave()">Leave</button>
+    <button class="btn-secondary"  id="btn-source" onclick="openPicker()">Select Source</button>
+    <button class="btn-ghost"                       onclick="clearLog()">Clear log</button>
+  </div>
+
+  <!-- Log -->
+  <div id="log"></div>
+
+</div>
+
+<!-- Source picker modal -->
+<div id="modal-backdrop">
+  <div id="modal">
+    <div class="modal-header">
+      Select Audio Source
+      <button class="modal-close" onclick="closePicker()">&#x2715;</button>
+    </div>
+    <div class="modal-search">
+      <input id="search-input" type="text" placeholder="Filter by name or title…" autocomplete="off" />
+    </div>
+    <div id="process-list"></div>
+  </div>
+</div>
+
+<script>
+  // ── State ────────────────────────────────────────────────────────────────
+  let currentPid = null;
+  let allProcs   = [];
+  let ws;
+
+  // ── WebSocket ─────────────────────────────────────────────────────────────
+  function connect() {
+    ws = new WebSocket('ws://' + location.host);
+
+    ws.onopen = () => {
+      addLog('info', '[ui] Connected to bot.');
+    };
+
+    ws.onmessage = e => {
+      const msg = JSON.parse(e.data);
+      if      (msg.type === 'status') applyStatus(msg);
+      else if (msg.type === 'log')    addLog(msg.level, msg.text);
+    };
+
+    ws.onclose = () => {
+      addLog('error', '[ui] Connection lost — retrying in 3 s…');
+      setTimeout(connect, 3000);
+    };
+
+    ws.onerror = () => {};
+  }
+
+  // ── Status rendering ──────────────────────────────────────────────────────
+  function applyStatus(s) {
+    const badge = document.getElementById('badge');
+
+    if (s.streaming) {
+      badge.textContent = 'Streaming';
+      badge.className   = 'badge streaming';
+    } else if (s.connected) {
+      badge.textContent = 'Connected';
+      badge.className   = 'badge connected';
+    } else {
+      badge.textContent = 'Disconnected';
+      badge.className   = 'badge';
+    }
+
+    const srcEl = document.getElementById('st-source');
+    srcEl.textContent = s.source ?? 'None selected';
+    srcEl.className   = 'value' + (s.source ? '' : ' none');
+
+    const chEl = document.getElementById('st-channel');
+    chEl.textContent = s.channelName ?? '—';
+    chEl.className   = 'value' + (s.channelName ? '' : ' none');
+
+    document.getElementById('st-dot').className       = 'dot' + (s.streaming ? ' on' : '');
+    document.getElementById('st-streaming').textContent = s.streaming ? 'Streaming' : 'Idle';
+
+    currentPid = s.pid;
+
+    // Highlight active process in list if picker is open
+    document.querySelectorAll('.process-item').forEach(el => {
+      el.classList.toggle('active', Number(el.dataset.pid) === currentPid);
+    });
+  }
+
+  // ── Log ───────────────────────────────────────────────────────────────────
+  function addLog(level, text) {
+    const el  = document.createElement('div');
+    const ts  = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+    // Dim noisy pipeline diagnostics
+    const cls = level === 'error' ? 'error'
+              : level === 'warn'  ? 'warn'
+              : text.startsWith('[pipeline]') ? 'dim'
+              : 'info';
+
+    el.className = 'log-entry ' + cls;
+    el.innerHTML = `<span class="log-ts">${ts}</span><span class="log-text">${esc(text)}</span>`;
+
+    const log = document.getElementById('log');
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.appendChild(el);
+    if (atBottom) log.scrollTop = log.scrollHeight;
+
+    // Cap at 1000 entries
+    while (log.children.length > 1000) log.removeChild(log.firstChild);
+  }
+
+  function clearLog() {
+    document.getElementById('log').innerHTML = '';
+  }
+
+  // ── Actions ───────────────────────────────────────────────────────────────
+  async function doJoin() {
+    setWorking('btn-join', true);
+    try {
+      const r = await post('/api/join', {});
+      if (r.error) addLog('error', r.error);
+      else         addLog('info', r.message);
+    } catch (e) {
+      addLog('error', e.message);
+    } finally {
+      setWorking('btn-join', false);
+    }
+  }
+
+  async function doLeave() {
+    setWorking('btn-leave', true);
+    try {
+      const r = await post('/api/leave', {});
+      if (r.error) addLog('error', r.error);
+      else         addLog('info', r.message);
+    } catch (e) {
+      addLog('error', e.message);
+    } finally {
+      setWorking('btn-leave', false);
+    }
+  }
+
+  async function selectProcess(pid, name, title) {
+    closePicker();
+    addLog('info', `[ui] Setting source: ${title || name} (PID ${pid})…`);
+    try {
+      const r = await post('/api/source', { pid, name, title });
+      if (r.error) addLog('error', r.error);
+      else         addLog('info', r.message);
+    } catch (e) {
+      addLog('error', e.message);
+    }
+  }
+
+  // ── Source picker ─────────────────────────────────────────────────────────
+  async function openPicker() {
+    document.getElementById('modal-backdrop').classList.add('open');
+    document.getElementById('search-input').value = '';
+    document.getElementById('process-list').innerHTML =
+      '<div class="modal-empty">Loading processes…</div>';
+
+    try {
+      const r = await fetch('/api/processes');
+      allProcs = await r.json();
+      renderProcs(allProcs);
+      document.getElementById('search-input').focus();
+    } catch (e) {
+      document.getElementById('process-list').innerHTML =
+        `<div class="modal-empty" style="color:var(--log-error)">${esc(e.message)}</div>`;
+    }
+  }
+
+  function closePicker() {
+    document.getElementById('modal-backdrop').classList.remove('open');
+  }
+
+  function renderProcs(list) {
+    if (!list.length) {
+      document.getElementById('process-list').innerHTML =
+        '<div class="modal-empty">No processes found.</div>';
+      return;
+    }
+    document.getElementById('process-list').innerHTML = list.map(p => `
+      <div class="process-item${p.pid === currentPid ? ' active' : ''}"
+           data-pid="${p.pid}" data-name="${esc(p.name)}" data-title="${esc(p.title ?? '')}">
+        <div>
+          <div class="process-name">${esc(p.title || p.name)}</div>
+          ${p.title ? `<div class="process-exe">${esc(p.name)}</div>` : ''}
+        </div>
+        <div class="process-pid">PID ${p.pid}</div>
+      </div>`).join('');
+  }
+
+  // Event delegation for process list clicks
+  document.getElementById('process-list').addEventListener('click', e => {
+    const item = e.target.closest('.process-item');
+    if (!item) return;
+    selectProcess(Number(item.dataset.pid), item.dataset.name, item.dataset.title);
+  });
+
+  // Filter on search input
+  document.getElementById('search-input').addEventListener('input', e => {
+    const q = e.target.value.toLowerCase();
+    renderProcs(q
+      ? allProcs.filter(p =>
+          p.name.toLowerCase().includes(q) ||
+          (p.title ?? '').toLowerCase().includes(q))
+      : allProcs);
+  });
+
+  // Close on backdrop click
+  document.getElementById('modal-backdrop').addEventListener('click', e => {
+    if (e.target === document.getElementById('modal-backdrop')) closePicker();
+  });
+
+  // Close on Escape
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closePicker();
+  });
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  function setWorking(id, on) {
+    document.getElementById(id).disabled = on;
+  }
+
+  async function post(url, body) {
+    const r = await fetch(url, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify(body),
+    });
+    return r.json();
+  }
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ── Boot ──────────────────────────────────────────────────────────────────
+  fetch('/api/status').then(r => r.json()).then(applyStatus).catch(() => {});
+  connect();
+</script>
+</body>
+</html>
