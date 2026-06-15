@@ -24,6 +24,11 @@ namespace AudioCapture
         private int    _srcSampleRate;
         private int    _srcBytesPerFrame;
 
+        // When false (default), the per-sample diagnostic scan, 3-second diag
+        // line, and one-shot hex dump are skipped entirely — no wasted work on
+        // the hot path and a clean console. Node sets this only when DEBUG_AUDIO.
+        public bool Verbose { get; set; }
+
         // Diagnostic counters — reset every 3 seconds
         private int   _diagTotal;
         private int   _diagSilent;
@@ -248,8 +253,10 @@ namespace AudioCapture
 
                 bool silent = (flags & NativeMethods.AUDCLNT_BUFFERFLAGS_SILENT) != 0;
 
-                // Diagnostic: sample peak amplitude before honouring the SILENT flag
-                DiagSample(dataPtr, numFrames, silent, flags);
+                // Diagnostic: sample peak amplitude before honouring the SILENT flag.
+                // Skipped unless --verbose so we don't scan every sample on the hot path.
+                if (Verbose)
+                    DiagSample(dataPtr, numFrames, silent, flags);
 
                 if (!needResample)
                 {

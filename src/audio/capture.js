@@ -130,6 +130,7 @@ class CaptureSession extends EventEmitter {
 
     const args = ['capture', '--pid', String(pid)];
     if (excludeTree) args.push('--exclude-tree');
+    if (process.env.DEBUG_AUDIO) args.push('--verbose');
 
     const child = spawn(HELPER, args, {
       windowsHide: true,

@@ -14,9 +14,10 @@ namespace AudioCapture
     //
     // Sub-commands:
     //   list-processes              → JSON array of { pid, name, title }
-    //   capture --pid <n> [--exclude-tree]
+    //   capture --pid <n> [--exclude-tree] [--verbose]
     //                               → raw s16le stereo 48 kHz PCM on stdout
     //                               → STATUS:/ERROR: lines on stderr
+    //                               → --verbose adds per-sample diagnostics
     //   dpapi encrypt               → plaintext on stdin, base64 ciphertext on stdout
     //   dpapi decrypt               → base64 on stdin, plaintext on stdout
     //
@@ -123,6 +124,7 @@ namespace AudioCapture
         {
             int  pid         = 0;
             bool excludeTree = false;
+            bool verbose     = false;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -130,6 +132,8 @@ namespace AudioCapture
                     pid = int.Parse(args[++i]);
                 else if (args[i] == "--exclude-tree")
                     excludeTree = true;
+                else if (args[i] == "--verbose")
+                    verbose = true;
             }
 
             if (pid == 0)
@@ -138,8 +142,9 @@ namespace AudioCapture
                 return 1;
             }
 
-            // Verify the process is alive
-            try { _ = Process.GetProcessById(pid); }
+            // Verify the process is alive (and keep the handle so we can detect its exit)
+            Process targetProc;
+            try { targetProc = Process.GetProcessById(pid); }
             catch
             {
                 Console.Error.WriteLine($"ERROR: No process with PID {pid} found.");
@@ -148,7 +153,7 @@ namespace AudioCapture
 
             Console.Error.WriteLine($"STATUS: Initializing process loopback for PID {pid}");
 
-            using var loopback = new ProcessLoopback();
+            using var loopback = new ProcessLoopback { Verbose = verbose };
             try
             {
                 loopback.Initialize(pid, excludeTree);
@@ -179,6 +184,24 @@ namespace AudioCapture
             }) { IsBackground = true };
             stdinEof.Start();
 
+            // Detect the target process exiting. WASAPI loopback simply stops
+            // delivering packets when the source dies, so without this the helper
+            // would idle forever and the bot would stream dead air. On exit we
+            // emit an ERROR line (Node tears down + notifies) and stop.
+            var targetExited = false;
+            var exitWatcher = new Thread(() =>
+            {
+                try { targetProc.WaitForExit(); }
+                catch { /* lost access to the handle — treat as exit below */ }
+                if (!cts.IsCancellationRequested)
+                {
+                    targetExited = true;
+                    Console.Error.WriteLine("ERROR: Target process exited.");
+                    cts.Cancel();
+                }
+            }) { IsBackground = true };
+            exitWatcher.Start();
+
             Console.Error.WriteLine("STATUS: Capture started — streaming PCM s16le 48kHz stereo");
 
             // The loopback writes directly to the stdout stream
@@ -191,7 +214,9 @@ namespace AudioCapture
             finally
             {
                 loopback.Stop();
-                Console.Error.WriteLine("STATUS: Capture stopped");
+                Console.Error.WriteLine(targetExited
+                    ? "STATUS: Capture stopped (target process exited)"
+                    : "STATUS: Capture stopped");
             }
 
             return 0;
@@ -264,7 +289,7 @@ namespace AudioCapture
             Console.Error.WriteLine("AudioCapture — WASAPI process loopback helper");
             Console.Error.WriteLine("Usage:");
             Console.Error.WriteLine("  AudioCapture.exe list-processes");
-            Console.Error.WriteLine("  AudioCapture.exe capture --pid <n> [--exclude-tree]");
+            Console.Error.WriteLine("  AudioCapture.exe capture --pid <n> [--exclude-tree] [--verbose]");
             Console.Error.WriteLine("  AudioCapture.exe dpapi encrypt   (plaintext on stdin, base64 on stdout)");
             Console.Error.WriteLine("  AudioCapture.exe dpapi decrypt   (base64 on stdin, plaintext on stdout)");
         }

@@ -69,11 +69,20 @@ async function startBot() {
     const { listProcesses } = require('./audio/capture');
     listProcesses()
       .then(async procs => {
-        const name  = cfg.targetProcessName.toLowerCase();
-        const match = procs.find(p => p.name.toLowerCase() === name);
-        if (match) {
+        const name    = cfg.targetProcessName.toLowerCase();
+        const matches = procs.filter(p => p.name.toLowerCase() === name);
+        if (matches.length === 1) {
+          // Unambiguous — safe to auto-resolve.
+          const match = matches[0];
           await session.setTarget(match.pid, match.title || match.name);
           console.log(`Auto-resolved source: ${state.targetName} (PID ${state.targetPid})`);
+        } else if (matches.length > 1) {
+          // Multiple processes share the name (e.g. Chrome's many PIDs). Picking
+          // the first would usually grab the wrong one (a GPU/background process,
+          // not the audio renderer), so leave the PID unset and let the user pick.
+          state.targetName = cfg.targetProcessName;
+          console.warn(`${matches.length} processes named "${cfg.targetProcessName}" are running.`);
+          console.warn('Use /source (no argument) to click the window you want to stream.');
         } else {
           console.warn(`Saved process "${cfg.targetProcessName}" is not running.`);
           console.warn('Open the app, then use /source to re-select it.');

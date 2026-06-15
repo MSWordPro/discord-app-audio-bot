@@ -19,7 +19,7 @@ const {
 } = require('@discordjs/voice');
 const { state } = require('../bot/client');
 const { CaptureSession } = require('../audio/capture');
-const { waitForReady, attachCaptureToConnection } = require('../audio/pipeline');
+const { BYTES_PER_MS, waitForReady, attachCaptureToConnection } = require('../audio/pipeline');
 
 class AudioSessionService {
   constructor() {
@@ -27,10 +27,22 @@ class AudioSessionService {
     this._status = 'idle';
     this._subscription = null;
     this._notify = null;   // per-session callback for mid-stream capture errors
+    this._stats = null;            // live-buffer stats for the current stream
+    this._streamStartedAt = null;  // ms timestamp of the current stream's start
   }
 
   get status() {
     return this._status;
+  }
+
+  // Live stream health for /status. Returns null when not streaming.
+  getHealth() {
+    if (!state.player || !this._stats) return null;
+    return {
+      bufferedMs: Math.round(this._stats.queuedBytes / BYTES_PER_MS),
+      droppedMs:  Math.round(this._stats.droppedBytesTotal / BYTES_PER_MS),
+      uptimeMs:   this._streamStartedAt ? Date.now() - this._streamStartedAt : 0,
+    };
   }
 
   // Serialize every state transition. Each operation starts only after the
@@ -76,12 +88,14 @@ class AudioSessionService {
           throw err;
         }
 
-        const { player, subscription } = attachCaptureToConnection(connection, capture.stream);
+        const { player, subscription, stats } = attachCaptureToConnection(connection, capture.stream);
 
         state.connection = connection;
         state.player = player;
         state.capture = capture;
         this._subscription = subscription;
+        this._stats = stats;
+        this._streamStartedAt = Date.now();
         this._notify = typeof notify === 'function' ? notify : null;
         this._wireConnection(connection);
 
@@ -136,11 +150,13 @@ class AudioSessionService {
         state.targetName = name;
 
         const capture = await this._startCapture(pid);
-        const { player, subscription } = attachCaptureToConnection(connection, capture.stream);
+        const { player, subscription, stats } = attachCaptureToConnection(connection, capture.stream);
 
         state.capture = capture;
         state.player = player;
         this._subscription = subscription;
+        this._stats = stats;
+        this._streamStartedAt = Date.now();
         if (typeof notify === 'function') this._notify = notify;
 
         this._status = 'streaming';
@@ -261,6 +277,8 @@ class AudioSessionService {
     try { this._subscription?.unsubscribe(); } catch (_) {}
     this._subscription = null;
     this._notify = null;
+    this._stats = null;
+    this._streamStartedAt = null;
 
     // Clear state before destroying so the Destroyed handler's guard
     // recognizes this as our own teardown and doesn't re-enter.

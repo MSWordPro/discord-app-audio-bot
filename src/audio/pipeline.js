@@ -31,13 +31,15 @@ const MAX_BUFFER_BYTES = BYTES_PER_MS * MAX_BUFFER_MS;
 // can never shear a frame (which would corrupt every sample after it).
 function createLiveBuffer(pcmStream) {
   const queue = [];
-  let queuedBytes  = 0;
   let carry        = null;   // partial frame awaiting completion
   let flowing      = false;  // becomes true once the pre-buffer has filled
   let pulling      = false;  // downstream wants data
   let ended        = false;
-  let droppedBytes = 0;
   let lastDropLog  = 0;
+  let windowDropped = 0;     // dropped within the current log window
+
+  // Live stats surfaced to /status. queuedBytes mirrors current buffer depth.
+  const stats = { queuedBytes: 0, droppedBytesTotal: 0 };
 
   const out = new Readable({
     highWaterMark: PREBUFFER_BYTES,
@@ -50,14 +52,14 @@ function createLiveBuffer(pcmStream) {
   function drain() {
     while (pulling && queue.length > 0) {
       const chunk = queue.shift();
-      queuedBytes -= chunk.length;
+      stats.queuedBytes -= chunk.length;
       pulling = out.push(chunk);
     }
     if (ended && queue.length === 0) out.push(null);
   }
 
   function dropOldest() {
-    let toDrop = queuedBytes - MAX_BUFFER_BYTES;
+    let toDrop = stats.queuedBytes - MAX_BUFFER_BYTES;
     if (toDrop <= 0) return;
     // Round to whole frames so alignment is preserved.
     toDrop -= toDrop % FRAME_BYTES;
@@ -76,14 +78,15 @@ function createLiveBuffer(pcmStream) {
         dropped += cut;
       }
     }
-    queuedBytes  -= dropped;
-    droppedBytes += dropped;
+    stats.queuedBytes       -= dropped;
+    stats.droppedBytesTotal += dropped;
+    windowDropped           += dropped;
 
     const now = Date.now();
     if (now - lastDropLog > 5000) {
-      console.warn(`[pipeline] dropped ${Math.round(droppedBytes / BYTES_PER_MS)} ms of stale audio to stay live`);
-      droppedBytes = 0;
-      lastDropLog  = now;
+      console.warn(`[pipeline] dropped ${Math.round(windowDropped / BYTES_PER_MS)} ms of stale audio to stay live`);
+      windowDropped = 0;
+      lastDropLog   = now;
     }
   }
 
@@ -101,10 +104,10 @@ function createLiveBuffer(pcmStream) {
     if (chunk.length === 0) return;
 
     queue.push(chunk);
-    queuedBytes += chunk.length;
-    if (queuedBytes > MAX_BUFFER_BYTES) dropOldest();
+    stats.queuedBytes += chunk.length;
+    if (stats.queuedBytes > MAX_BUFFER_BYTES) dropOldest();
 
-    if (!flowing && queuedBytes >= PREBUFFER_BYTES) flowing = true;
+    if (!flowing && stats.queuedBytes >= PREBUFFER_BYTES) flowing = true;
     if (flowing) drain();
   });
 
@@ -112,7 +115,7 @@ function createLiveBuffer(pcmStream) {
   pcmStream.on('close', () => { ended = true; drain(); });
   pcmStream.on('error', err => out.destroy(err));
 
-  return out;
+  return { stream: out, stats };
 }
 
 // Diagnostic tap (opt-in via DEBUG_AUDIO=1): logs KB/3s and peak amplitude.
@@ -149,14 +152,16 @@ function createDiagTap() {
 // Pipeline: pcmStream → live buffer (60 ms pre-fill, 400 ms drop-oldest cap) → Opus encoder
 // The stream must be s16le, 48 kHz, 2-channel (what AudioCapture.exe produces).
 function createPcmResource(pcmStream) {
-  let source = createLiveBuffer(pcmStream);
+  const { stream, stats } = createLiveBuffer(pcmStream);
+  let source = stream;
   if (process.env.DEBUG_AUDIO) source = source.pipe(createDiagTap());
 
-  return createAudioResource(source, {
+  const resource = createAudioResource(source, {
     inputType: StreamType.Raw,
     inlineVolume: false,
     silencePaddingFrames: 10,
   });
+  return { resource, stats };
 }
 
 // Waits for a VoiceConnection to become Ready, throws after timeout.
@@ -198,7 +203,7 @@ function attachCaptureToConnection(connection, pcmStream) {
   const player = createAudioPlayer({
     behaviors: { maxMissedFrames: Number.MAX_SAFE_INTEGER },
   });
-  const resource = createPcmResource(pcmStream);
+  const { resource, stats } = createPcmResource(pcmStream);
 
   player.play(resource);
   const subscription = connection.subscribe(player);
@@ -207,7 +212,7 @@ function attachCaptureToConnection(connection, pcmStream) {
     console.error('[pipeline] player error:', err.message);
   });
 
-  return { player, subscription };
+  return { player, subscription, stats };
 }
 
-module.exports = { createPcmResource, waitForReady, attachCaptureToConnection };
+module.exports = { BYTES_PER_MS, createPcmResource, waitForReady, attachCaptureToConnection };

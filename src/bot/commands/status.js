@@ -3,7 +3,19 @@
 const { SlashCommandBuilder, EmbedBuilder, MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { AudioPlayerStatus } = require('@discordjs/voice');
 const { state } = require('../client');
+const { session } = require('../../core/session');
 const os = require('os');
+
+// Format a millisecond duration as m:ss (or h:mm:ss for long streams).
+function formatUptime(ms) {
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${m}:${String(s).padStart(2, '0')}`;
+}
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -49,6 +61,19 @@ module.exports = {
         },
       )
       .setTimestamp();
+
+    // Live stream health (only meaningful while streaming).
+    const health = session.getHealth();
+    if (health) {
+      embed.addFields({
+        name: 'Stream health',
+        value:
+          `Uptime: **${formatUptime(health.uptimeMs)}** | ` +
+          `Buffer: **${health.bufferedMs} ms** | ` +
+          `Dropped: **${health.droppedMs} ms**`,
+        inline: false,
+      });
+    }
 
     await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   },
