@@ -12,6 +12,9 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <!-- Trimming disabled: COM interop and DPAPI are not trim-safe -->
     <PublishTrimmed>false</PublishTrimmed>
+    <!-- NB: PublishReadyToRun was measured to *hurt* startup here (~114ms→~217ms
+         for list-processes): under single-file compression the larger R2R image
+         costs more to decompress at launch than it saves in JIT. Left off. -->
   </PropertyGroup>
 
   <ItemGroup>
