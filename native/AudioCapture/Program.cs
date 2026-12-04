@@ -5,7 +5,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 
 namespace AudioCapture
@@ -19,7 +18,7 @@ namespace AudioCapture
     //   icons                       → JSON paths on stdin, { path: base64 PNG } out
     //   tray                        → notification-area icon; "open"/"quit" on
     //                                 stdout, "tip <text>"/"live 0|1" on stdin
-    //   capture --pid <n> [--exclude-tree] [--verbose]
+    //   capture --pid <n> [--exclude-tree] [--verbose] [--gain <linear>]
     //                               → raw s16le stereo 48 kHz PCM on stdout
     //                               → STATUS:/ERROR: lines on stderr
     //                               → --verbose adds per-sample diagnostics
@@ -30,6 +29,13 @@ namespace AudioCapture
     {
         static int Main(string[] args)
         {
+            // .NET Framework uses the console code page for redirected stdio;
+            // the bot speaks UTF-8 (window titles, exe paths).
+            var utf8 = new System.Text.UTF8Encoding(false);
+            Console.SetIn(new StreamReader(Console.OpenStandardInput(), utf8));
+            Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+            Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
+
             if (args.Length == 0)
             {
                 PrintUsage();
@@ -39,50 +45,89 @@ namespace AudioCapture
             return args[0].ToLowerInvariant() switch
             {
                 "list-processes" => ListProcesses(),
-                "capture"        => Capture(args[1..]),
+                "capture"        => Capture(Rest(args)),
                 "pick-window"    => PickWindow(),
+                "window-title"   => WindowTitle(Rest(args)),
+                "session-volume" => SessionVolume(Rest(args)),
                 "icons"          => UiCommands.Icons(),
                 "tray"           => UiCommands.Tray(),
-                "dpapi"          => Dpapi(args[1..]),
+                "dpapi"          => Dpapi(Rest(args)),
                 _                => Unknown(args[0])
             };
         }
+
+        static string[] Rest(string[] a) { var r = new string[a.Length - 1]; Array.Copy(a, 1, r, 0, r.Length); return r; }
 
         // ── list-processes ────────────────────────────────────────────────────────
 
         static int ListProcesses()
         {
             var playing = AudioSessions.ActivePids();
-            var list = new List<object>();
+            var list = new List<(string name, string json)>();
             foreach (var p in Process.GetProcesses())
             {
                 try
                 {
                     var title = p.MainWindowTitle;
-                    list.Add(new
-                    {
-                        pid   = p.Id,
-                        name  = p.ProcessName,
-                        title,
-                        // Path lookup costs a handle open; only needed for icons,
-                        // which the UI shows for windowed or playing processes.
-                        path  = title.Length > 0 || playing.Contains(p.Id) ? AudioSessions.ExePath(p.Id) : null,
-                        audio = playing.Contains(p.Id)
-                    });
+                    bool audio = playing.Contains(p.Id);
+                    // Path lookup costs a handle open; only needed for icons,
+                    // which the UI shows for windowed or playing processes.
+                    string? path = title.Length > 0 || audio ? AudioSessions.ExePath(p.Id) : null;
+                    list.Add((p.ProcessName, Json.Obj(
+                        ("pid", p.Id), ("name", p.ProcessName), ("title", title),
+                        ("path", path), ("audio", audio))));
                 }
                 catch { /* access denied for some system processes */ }
                 finally { p.Dispose(); }
             }
 
-            list.Sort((a, b) =>
-            {
-                var aName = (string)a.GetType().GetProperty("name")!.GetValue(a)!;
-                var bName = (string)b.GetType().GetProperty("name")!.GetValue(b)!;
-                return string.Compare(aName, bName, StringComparison.OrdinalIgnoreCase);
-            });
+            list.Sort((a, b) => string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase));
+            var items = new List<string>();
+            foreach (var x in list) items.Add(x.json);
+            Console.WriteLine(Json.Arr(items));
+            return 0;
+        }
 
-            Console.WriteLine(JsonSerializer.Serialize(list,
-                new JsonSerializerOptions { WriteIndented = false }));
+        // ── session-volume <exeName> [level 0..1] ────────────────────────────────
+        // Reads (and with a level, sets) the app's volume in Windows' mixer.
+        // Prints {"sessions": n, "previous": <level before, or null>}.
+
+        static int SessionVolume(string[] args)
+        {
+            if (args.Length < 1) { Console.Error.WriteLine("ERROR: session-volume <exeName> [level]"); return 1; }
+            float? level = args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : (float?)null;
+            var (n, prev) = AudioSessions.SetVolume(args[0], level);
+            Console.WriteLine(Json.Obj(("sessions", n), ("previous", prev.HasValue ? (object)prev.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) : null)));
+            return 0;
+        }
+
+        // ── window-title <pid> ────────────────────────────────────────────────────
+        //
+        // Prints {"title": "..."}: the main window title of <pid>, or, when that
+        // process has no window (e.g. a browser's audio process), of another
+        // process with the same name that does. Cheap enough to poll for the
+        // bot's "Listening to …" status.
+
+        static int WindowTitle(string[] args)
+        {
+            if (args.Length < 1 || !int.TryParse(args[0], out int pid)) { Console.Error.WriteLine("ERROR: window-title <pid>"); return 1; }
+            string title = "";
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                title = p.MainWindowTitle;
+                if (title.Length == 0)
+                {
+                    foreach (var q in Process.GetProcessesByName(p.ProcessName))
+                    {
+                        try { if (title.Length == 0) title = q.MainWindowTitle; }
+                        catch { }
+                        finally { q.Dispose(); }
+                    }
+                }
+            }
+            catch { /* exited */ }
+            Console.WriteLine(Json.Obj(("title", title)));
             return 0;
         }
 
@@ -125,8 +170,7 @@ namespace AudioCapture
                 try { procName = Process.GetProcessById((int)pid).ProcessName; }
                 catch { /* process may have exited */ }
 
-                var result = new { pid = (int)pid, name = procName, title };
-                Console.WriteLine(JsonSerializer.Serialize(result));
+                Console.WriteLine(Json.Obj(("pid", (int)pid), ("name", procName), ("title", title)));
                 return 0;
             }
         }
@@ -138,6 +182,9 @@ namespace AudioCapture
             int  pid         = 0;
             bool excludeTree = false;
             bool verbose     = false;
+            float gain       = 1f;
+            float? localVol  = null;     // duck the app on this PC to this mixer level
+            float? restoreVol = null;    // ...and put it back to this (default: its level now)
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -147,6 +194,12 @@ namespace AudioCapture
                     excludeTree = true;
                 else if (args[i] == "--verbose")
                     verbose = true;
+                else if (args[i] == "--gain" && i + 1 < args.Length)
+                    gain = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+                else if (args[i] == "--local-volume" && i + 1 < args.Length)
+                    localVol = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+                else if (args[i] == "--restore-volume" && i + 1 < args.Length)
+                    restoreVol = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
             }
 
             if (pid == 0)
@@ -166,7 +219,13 @@ namespace AudioCapture
 
             Console.Error.WriteLine($"STATUS: Initializing process loopback for PID {pid}");
 
-            using var loopback = new ProcessLoopback { Verbose = verbose };
+            // "Quiet on this PC": hold the app's mixer volume at localVol (the
+            // host shouldn't hear it twice) and multiply the capture back up by
+            // 1/localVol in float — lossless, measured identical SNR.
+            if (localVol is float lv && lv > 0f && lv < 1f) gain = 1f / lv;
+            else localVol = null;
+
+            using var loopback = new ProcessLoopback { Verbose = verbose, Gain = gain };
             try
             {
                 loopback.Initialize(pid, excludeTree);
@@ -215,6 +274,28 @@ namespace AudioCapture
             }) { IsBackground = true };
             exitWatcher.Start();
 
+            // Keep the app ducked: re-applied every 500 ms so sessions the app
+            // opens later (a new browser tab) are caught too.
+            string exeName = targetProc.ProcessName;
+            Thread? ducker = null;
+            if (localVol is float duckTo)
+            {
+                if (restoreVol == null)
+                {
+                    // A level at or below the duck is a leftover of ours, not the user's choice.
+                    var (_, prev) = AudioSessions.SetVolume(exeName, null);
+                    restoreVol = prev is float pv && pv > duckTo * 10 ? pv : 1f;
+                }
+                AudioSessions.SetVolume(exeName, duckTo);
+                ducker = new Thread(() =>
+                {
+                    while (!cts.Token.WaitHandle.WaitOne(500))
+                        try { AudioSessions.SetVolume(exeName, duckTo); } catch { }
+                }) { IsBackground = true };
+                ducker.Start();
+                Console.Error.WriteLine($"STATUS: LOCAL_DUCK {exeName}|{restoreVol!.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}");
+            }
+
             Console.Error.WriteLine("STATUS: Capture started — streaming PCM s16le 48kHz stereo");
 
             // The loopback writes directly to the stdout stream
@@ -227,6 +308,8 @@ namespace AudioCapture
             finally
             {
                 loopback.Stop();
+                if (localVol != null)
+                    try { AudioSessions.SetVolume(exeName, restoreVol ?? 1f); } catch { }
                 Console.Error.WriteLine(targetExited
                     ? "STATUS: Capture stopped (target process exited)"
                     : "STATUS: Capture stopped");

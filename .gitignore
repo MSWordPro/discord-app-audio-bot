@@ -3,9 +3,10 @@ node_modules/
 .env
 
 # Native helper binaries — the repo ships source only (see BUILD.md).
-# Build with `dotnet publish` or download from Releases; .gitkeep keeps the dir.
+# Build with `dotnet build` or download from Releases; .gitkeep keeps the dir.
 native.zip
 native/bin/*.exe
+native/bin/*.config
 *.pdb
 
 # C# build artifacts

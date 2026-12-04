@@ -11,7 +11,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 
-const HELPER = path.join(__dirname, '../../native/bin/AudioCapture.exe');
+const { HELPER } = require('../paths');
 
 const cache = new Map();     // name(lowercase) → data URL | null
 const knownPaths = new Map(); // name(lowercase) → exe path, from the latest listing

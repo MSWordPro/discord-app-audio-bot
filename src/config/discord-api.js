@@ -3,8 +3,6 @@
 // Discord REST helpers used before (or without) a logged-in gateway client:
 // the setup wizard, the web UI's setup/settings screens, and deploy-commands.
 
-const fs   = require('fs');
-const path = require('path');
 const { REST, Routes } = require('discord.js');
 
 const GUILD_VOICE = 2;
@@ -56,10 +54,7 @@ async function fetchVoiceChannels(token, guildId) {
 }
 
 function commandBodies() {
-  const dir = path.join(__dirname, '../bot/commands');
-  return fs.readdirSync(dir)
-    .filter(f => f.endsWith('.js'))
-    .map(f => require(path.join(dir, f)).data.toJSON());
+  return require('../bot/commands').map(c => c.data.toJSON());
 }
 
 /** Register the slash commands in one guild. Returns how many. */

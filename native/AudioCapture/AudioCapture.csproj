@@ -1,27 +1,28 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- .NET Framework 4.8 ships with every supported Windows 10/11 build, so
+         the helper needs no bundled runtime: ~60 KB instead of the 35 MB a
+         self-contained .NET 8 single-file build costs. -->
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>AudioCapture</RootNamespace>
     <AssemblyName>AudioCapture</AssemblyName>
-    <!-- Single-file self-contained so users don't need .NET runtime -->
-    <PublishSingleFile>true</PublishSingleFile>
-    <SelfContained>true</SelfContained>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <!-- Trimming disabled: COM interop and DPAPI are not trim-safe -->
-    <PublishTrimmed>false</PublishTrimmed>
-    <!-- NB: PublishReadyToRun was measured to *hurt* startup here (~114ms→~217ms
-         for list-processes): under single-file compression the larger R2R image
-         costs more to decompress at launch than it saves in JIT. Left off. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- No app.config: the exe runs on whatever 4.x CLR is installed (4.8+). -->
+    <GenerateSupportedRuntime>true</GenerateSupportedRuntime>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- ProtectedData (DPAPI) is a separate package even on Windows -->
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
-    <!-- Icon extraction + tray glyph. Deliberately NOT WinForms: that pulls in
-         the WindowsDesktop runtime and doubled the helper (35 → 68 MB). -->
-    <PackageReference Include="System.Drawing.Common" Version="8.0.*" />
+    <!-- Lets the .NET SDK build net48 without Visual Studio's targeting pack. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- DPAPI (ProtectedData) and icon/tray drawing: both part of .NET Framework. -->
+    <Reference Include="System.Security" />
+    <Reference Include="System.Drawing" />
   </ItemGroup>
 </Project>

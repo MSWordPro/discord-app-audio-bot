@@ -141,6 +141,15 @@ namespace AudioCapture
         void ActivateCompleted(IActivateAudioInterfaceAsyncOperation activateOperation);
     }
 
+    // Marker interface: ActivateAudioInterfaceAsync rejects a completion handler
+    // that isn't agile (E_ILLEGAL_METHOD_CALL, 0x8000000E). .NET 8's COM wrappers
+    // answer IAgileObject on their own; .NET Framework's do not, so the handler
+    // declares it explicitly. It has no methods.
+    [ComImport]
+    [Guid("94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAgileObject { }
+
     [ComImport]
     [Guid("72A22D78-CDE4-431D-B8CC-843A71199B6D")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

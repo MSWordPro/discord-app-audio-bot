@@ -1,54 +1,58 @@
-# Building the native helper
+# Building
 
-`AudioCapture.exe` is a self-contained .NET 8 executable that handles WASAPI process loopback capture and Windows DPAPI token encryption. **End users do not need to build it** — download the prebuilt binary from the Releases page.
+Two things can be built: the native helper `AudioCapture.exe` (needed to run from source) and the single-file `DiscordAppAudioBot.exe` (for sharing). **End users need neither**: download `DiscordAppAudioBot.exe` from the Releases page.
 
 ---
 
-## Prerequisites
+## The native helper
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (x64, Windows)
+`AudioCapture.exe` does the Windows-specific work: WASAPI process-loopback capture, DPAPI token encryption, app icons, the window picker, the volume mixer and the tray icon. It targets **.NET Framework 4.8**, which ships with every supported Windows 10/11 build, so it needs no bundled runtime and is about 45 KB.
+
+### Prerequisites
+
+- [.NET SDK](https://dotnet.microsoft.com/download) 8 or later (x64). Visual Studio is **not** needed: the `Microsoft.NETFramework.ReferenceAssemblies` package supplies the 4.8 reference assemblies.
 - Windows 10 (build 20348+) or Windows 11
 
----
+### Build command
 
-## Build command
-
-Open a terminal in the **top-level project folder** (the one containing `package.json` and `README.md`) and run this single line:
+From the project folder (the one containing `package.json`):
 
 ```
-dotnet publish native\AudioCapture\AudioCapture.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o native\bin
+dotnet build native\AudioCapture\AudioCapture.csproj -c Release -o native\bin
 ```
 
-> **Copy the line above exactly as-is** — do not include the triple-backtick fences, just the `dotnet publish ...` text itself.
+This writes `native\bin\AudioCapture.exe` (plus a small `.exe.config`, which is optional).
 
-The output `native\bin\AudioCapture.exe` is a ~80 MB single file that includes the .NET runtime, so users who run the bot do not need .NET installed. (Trimming is disabled because COM interop is not trim-safe.)
-
----
-
-## Verify the build
-
-Run these one at a time and check the output matches:
+### Verify the build
 
 ```
 native\bin\AudioCapture.exe list-processes
 ```
-Expected: a JSON array of running processes, e.g. `[{"pid":1234,"name":"explorer","title":"","path":null,"audio":false},...]`. `audio` is `true` for processes currently playing sound; `path` is filled for windowed or playing processes.
+Expected: a JSON array of running processes, e.g. `[{"pid":1234,"name":"explorer","title":"","path":null,"audio":false},...]`. `audio` is `true` for processes currently playing sound.
 
 ```
 echo hello | native\bin\AudioCapture.exe dpapi encrypt
 ```
-Expected: a base64 string, e.g. `AQAAANCMnd8BFdERjHoAwE/Cl...` (the payload travels over stdin, never argv)
+Expected: a base64 string such as `AQAAANCMnd8BFdERjHoAwE/Cl...`. Secrets travel over stdin, never argv.
 
----
+### Subcommands
 
-## Notes
+| Command | What it does |
+|---|---|
+| `list-processes` | JSON list of processes with window title, exe path and whether they play audio |
+| `capture --pid <pid> [--exclude-tree] [--gain G] [--local-volume L] [--restore-volume R]` | Raw s16le 48 kHz stereo PCM on stdout; status lines on stderr. `--local-volume` turns the app down in the Windows mixer while capturing and multiplies the capture back up (see "Silent on this PC" in the README); the level is restored on exit |
+| `pick-window` | Waits for a click on any window and prints its process |
+| `window-title <pid>` | The process's main window title (used for the "Listening to" status) |
+| `session-volume <exe> [level]` | Reads or sets an app's volume in the Windows mixer |
+| `dpapi encrypt\|decrypt` | DPAPI for the bot token (stdin → stdout) |
+| `icons` | Exe paths on stdin → base64 PNG icons |
+| `tray` | Notification-area icon, global mute hotkey and minimise-to-tray. Prints `open`, `quit`, `mute` on stdout; reads `tip`, `live`, `muted`, `hotkey`, `window`, `minimize-to-tray`, `show` on stdin; exits on stdin EOF |
 
-- The project targets `net8.0-windows` and uses COM interop — it cannot be cross-compiled on macOS/Linux.
-- `AllowUnsafeBlocks` is enabled for the `unsafe` pointer arithmetic in the PCM conversion loop.
-- Trimming is disabled (COM interop and DPAPI are not trim-safe); `TrimmerRoots.xml` only matters if it is ever re-enabled.
-- Icon extraction and the tray glyph use the `System.Drawing.Common` package. Don't switch to WinForms (`UseWindowsForms`): it pulls in the WindowsDesktop runtime and doubled the helper from 35 to 68 MB plus five WPF DLLs. The tray is plain Win32 (`Shell_NotifyIcon`) in `UiCommands.cs`.
-- Subcommands: `list-processes`, `capture`, `pick-window`, `dpapi`, `icons` (exe paths on stdin → base64 PNGs), `tray` (notification-area icon; `open`/`quit` on stdout, `tip <text>`/`live 0|1` on stdin, exits on stdin EOF). An older helper without `icons`/`tray` still works: the bot falls back to PowerShell for icons and runs without a tray icon.
-- For a quicker debug build without trimming or single-file bundling: `dotnet build native\AudioCapture\AudioCapture.csproj -c Debug`
+### Notes
+
+- COM interop is declared by hand in `ComInterop.cs`. On .NET Framework the `ActivateAudioInterfaceAsync` completion handler **must** implement `IAgileObject`, or activation fails with `0x8000000E`.
+- JSON is written by the small `Json.cs` helper (no System.Text.Json on .NET Framework).
+- Don't add WinForms or WPF: icon drawing uses `System.Drawing` and the tray is plain Win32 (`Shell_NotifyIcon`) in `UiCommands.cs`.
 
 ---
 
@@ -59,9 +63,16 @@ npm install
 npm run build:exe
 ```
 
-Output: `dist\DiscordAppAudioBot.exe` (~120 MB): the Node runtime, the app, production `node_modules` and `native\bin\AudioCapture.exe` in one file (a Node single executable application, `scripts/build-exe.js` + `scripts/sea-main.js`). Needs the helper built first.
+Output: `dist\DiscordAppAudioBot.exe` and `dist\THIRD_PARTY_LICENSES.txt`. Build the helper first.
 
-- Only `src/`, `package.json`, the helper and production dependencies go in — nothing from `%APPDATA%`, so no token, server or channel IDs. Each person who runs it does setup in the window, and their token is encrypted for their own Windows account.
-- On launch it unpacks once per build to `%LOCALAPPDATA%\DiscordAppAudioBot\app\<hash>` (older builds are removed) and logs to `%LOCALAPPDATA%\DiscordAppAudioBot\bot.log`.
-- The exe is patched to the GUI subsystem, so there is no console; it relaunches itself detached with output going to the log. `--no-window` starts it in the tray only. "Start when I sign in" points the Run entry at the exe itself.
-- It is unsigned (injecting the app breaks node.exe's signature), so SmartScreen warns on first run (More info → Run anyway). It has the default Node icon.
+How it's made (`scripts/build-exe.js`, `scripts/sea-main.js`):
+
+1. **esbuild** bundles `src/index.js` and its dependencies into one minified file. Native addons (`@discordjs/opus`, `sodium-native`, `@snazzah/davey`) are shimmed to load their `.node` files from the unpacked app folder; optional dependencies that aren't installed stay external.
+2. The bundle, the window's `index.html`, the helper, the three `.node` addons and the license files are packed into one brotli archive (~1.5 MB).
+3. The archive is embedded into a copy of `node.exe` as a **Node single executable application** (postject), and the exe is patched to the Windows GUI subsystem so it shows no console.
+
+At launch it unpacks once per build to `%LOCALAPPDATA%\DiscordAppAudioBot\app\<hash>`, relaunches itself detached and logs to `%LOCALAPPDATA%\DiscordAppAudioBot\bot.log`. `--no-window` starts it in the tray only.
+
+- **Size:** ~90 MB, of which 88 MB is the Node runtime itself; the app is under 2 MB. Zipped it is about 35 MB.
+- **Nothing personal goes in.** Only the files listed above are packed; settings and the DPAPI-encrypted token live in `%APPDATA%\DiscordAppAudioBot` on each user's own PC.
+- It is unsigned (injecting the app breaks `node.exe`'s signature, and postject prints a harmless "signature seems corrupted" warning), so SmartScreen warns on first run: *More info → Run anyway*.

@@ -5,7 +5,7 @@ const fs   = require('fs');
 const os   = require('os');
 const path = require('path');
 
-const HELPER = path.join(__dirname, '../../native/bin/AudioCapture.exe');
+const { HELPER } = require('../paths');
 // DAAB_CONFIG_DIR overrides the location (used for testing a clean setup).
 const CONFIG_DIR  = process.env.DAAB_CONFIG_DIR ||
   path.join(os.homedir(), 'AppData', 'Roaming', 'DiscordAppAudioBot');

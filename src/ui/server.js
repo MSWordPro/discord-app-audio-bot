@@ -3,13 +3,14 @@
 const express    = require('express');
 const { WebSocketServer } = require('ws');
 const http       = require('http');
-const path       = require('path');
 const crypto     = require('crypto');
 const { state }  = require('../bot/client');
 const { readLevels } = require('../audio/pipeline');
 const actions    = require('./actions');
 const { getIcons } = require('./icons');
 const autostart  = require('./autostart');
+const prefs      = require('./prefs');
+const tray       = require('./tray');
 
 const PORT = Number(process.env.UI_PORT) || 3000;
 
@@ -129,7 +130,7 @@ function startUiServer({ onShutdown } = {}) {
     next();
   });
 
-  app.use(express.static(path.join(__dirname, 'public')));
+  app.use(express.static(require('../paths').PUBLIC_DIR));
 
   // ── Read ────────────────────────────────────────────────────────────────────
   app.get('/api/status',   handle(() => actions.getStatus()));
@@ -147,6 +148,11 @@ function startUiServer({ onShutdown } = {}) {
   }));
   app.post('/api/pick-window', handle(() => actions.pickByClick()));
   app.post('/api/volume', handle(req => ({ volume: actions.setVolume(req.body?.volume) })));
+  app.post('/api/mute',   handle(req => ({ muted: actions.setMuted(typeof req.body?.muted === 'boolean' ? req.body.muted : undefined) })));
+  app.get('/api/prefs',   handle(() => prefs.getPrefs()));
+  app.post('/api/prefs',  handle(req => prefs.savePrefs(req.body ?? {})));
+  // A second launch asks the running bot to bring its window back.
+  app.post('/api/window/show', handle(() => ({ shown: tray.showWindow() })));
 
   // ── Setup + settings ────────────────────────────────────────────────────────
   app.post('/api/setup/token',    handle(req => actions.checkToken(req.body?.token)));
@@ -206,8 +212,8 @@ function startUiServer({ onShutdown } = {}) {
       setInterval(() => {
         if (wsClients.size === 0) return;
         if (!state.player) { readLevels(); return; }
-        const { l, r } = readLevels();
-        broadcast({ type: 'levels', l, r });
+        const { l, r, limitDb, levelDb } = readLevels();
+        broadcast({ type: 'levels', l, r, limitDb, levelDb });
       }, 66).unref();
 
       const url = `http://localhost:${PORT}/?key=${AUTH_TOKEN}`;

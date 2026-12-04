@@ -1,6 +1,6 @@
 # Discord App Audio Bot
 
-Streams audio from **one specific running Windows application** (Spotify, a game, a browser tab) into a Discord voice channel using the **WASAPI Process Loopback API** — no virtual audio cable. Node.js bot + a prebuilt C# .NET 8 native helper (`AudioCapture.exe`). Windows 10 build 20348+ / Windows 11 only (`"os": ["win32"]`).
+Streams audio from **one specific running Windows application** (Spotify, a game, a browser tab) into a Discord voice channel using the **WASAPI Process Loopback API** — no virtual audio cable. Node.js bot + a small C# .NET Framework 4.8 native helper (`AudioCapture.exe`, ~45 KB). Ships as a single-file exe (`npm run build:exe`) for end users. Windows 10 build 20348+ / Windows 11 only (`"os": ["win32"]`).
 
 ## Commands
 
@@ -10,14 +10,15 @@ npm start                # start the bot + open its app window (first run = setu
 npm start -- --no-window # same, without opening a window (also NO_UI_WINDOW=1)
 npm run setup            # terminal wizard alternative: token, server, channel, app, capture test
 npm run deploy-commands  # (re)register slash commands (also automatic on start when definitions change)
-npm test                 # node:test suite in test/ (pipeline + session; no Discord needed)
+npm test                 # node:test suite in test/ (pipeline, dynamics, prefs, session; no Discord needed)
+npm run build:exe        # dist\DiscordAppAudioBot.exe (Node SEA) + THIRD_PARTY_LICENSES.txt
 ```
 
 `start.bat` relaunches itself minimized and runs `npm start`. `install.bat` (double-click, accept admin) checks Windows build, installs Node LTS via winget, runs `npm install`, and verifies the native helper.
 
 ## Native helper
 
-The repo ships **source only** for the helper. `AudioCapture.exe` must be at `native/bin/AudioCapture.exe` — either download from GitHub Releases or build per `BUILD.md` (.NET 8 SDK). Subcommands: `list-processes | capture | pick-window | dpapi | icons | tray` (see BUILD.md). `list-processes` reports `path` and `audio` (active audio session, via IAudioSessionManager2 across all render devices). Never add WinForms to the helper — it doubled the binary; the tray is raw Win32. `native.zip` is a packaged copy of the native sources.
+The repo ships **source only** for the helper (`native/bin/*.exe` is gitignored). Build: `dotnet build native\AudioCapture\AudioCapture.csproj -c Release -o native\bin` (any .NET SDK 8+, no Visual Studio; deterministic). Targets **net48** — was self-contained .NET 8 (35 MB); don't go back. On .NET Framework the ActivateAudioInterfaceAsync completion handler must implement `IAgileObject` (else 0x8000000E); stdio is forced to UTF-8; JSON via `Json.cs`. Subcommands: `list-processes | capture | pick-window | window-title | session-volume | dpapi | icons | tray` (see BUILD.md). Never add WinForms/WPF — the tray is raw Win32. `native.zip` is a stale packaged copy of older native sources.
 
 ## Architecture
 
@@ -53,7 +54,19 @@ src/
                         launcher.js (Edge --app window + ui.lock single instance),
                         tray.js (helper `tray`), autostart.js (HKCU Run → start-hidden.vbs),
                         public/index.html (vanilla JS; setup / desk / settings)
-  audio/volume.js       stream volume shared by the window and /volume (persisted)
+  audio/volume.js       stream volume, mute (not persisted), limiter/autoLevel options
+  audio/dynamics.js     auto-level (−18 dBFS RMS target, ±12 dB, gated) → volume → peak
+                        limiter (−1 dBFS ceiling, stereo-linked, zero latency)
+  audio/local-quiet.js  "Silent on this PC": capture --local-volume 0.0001 ducks the app in
+                        the mixer and the helper applies ×10000 gain in float (lossless).
+                        Original level kept in config.localDuck, repaired at startup.
+  bot/presence.js       "Listening to" from helper window-title, polled 10 s, sent on change
+  ui/prefs.js           limiter/autoLevel/hotkey/minimizeToTray/nowPlaying/quietLocally
+                        (GET/POST /api/prefs, applied live)
+  ui/hotkey.js          "Ctrl+Alt+M" ↔ RegisterHotKey mods/vk (registered in the tray helper)
+  paths.js              ROOT = DAAB_ROOT (unpacked exe) or the source tree
+scripts/build-exe.js    esbuild bundle (native addons shimmed to native/node/*.node) +
+                        brotli archive → Node SEA via postject, GUI subsystem patch
 ```
 
 **Audio path:** WASAPI process loopback (s16le, 48kHz, stereo) → stdout pipe → Node `Readable` → bounded live buffer (60ms pre-fill, 400ms drop-oldest cap, gain + meter on drain) → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice. ~100–150ms app-to-ear latency; stalls drop oldest audio instead of adding permanent delay. Set `DEBUG_AUDIO=1` for pipeline diagnostics.
@@ -64,7 +77,7 @@ src/
 
 ## Config & secrets
 
-- Config: `%APPDATA%\DiscordAppAudioBot\config.json` (+ `ui.lock` = running instance's pid/url, removed on exit; a second launch only trusts it if that instance answers its API). Keys: token, applicationId, guildId, defaultVoiceChannelId, targetProcessName (remembered when picked in the UI), volume (0–200), ownerIds, commandsHash (last registered command definitions).
+- Config: `%APPDATA%\DiscordAppAudioBot\config.json` (+ `ui.lock` = running instance's pid/url, removed on exit; a second launch only trusts it if that instance answers its API). Keys: token, applicationId, guildId, defaultVoiceChannelId, targetProcessName (remembered when picked in the UI), volume (0–200), ownerIds, commandsHash (last registered command definitions), limiter, autoLevel, hotkey, minimizeToTray, nowPlaying, quietLocally, localDuck ({exe: level} while an app is ducked).
 - Bot token is encrypted with **Windows DPAPI**, tied to the Windows user account that ran `setup` — switching accounts requires re-running `npm run setup`. The secret travels to the helper over **stdin**, never argv.
 - Discord setup: OAuth2 scopes `bot` + `applications.commands` with **Connect** + **Speak**. No privileged intents.
 - Commands require **Administrator** by default; an optional `ownerIds` array in config.json restricts them to specific user IDs.
@@ -73,6 +86,9 @@ src/
 
 ## Gotchas
 
+- **Never mute the source in the Windows mixer** to stop the host hearing it twice: process loopback captures after the mixer mute, so the stream goes silent. That's why "Silent on this PC" ducks to −80 dB and compensates. Windows persists per-app mixer levels, so a duck must always be restored.
+- Minimise-to-tray finds the window by exact title: `WINDOW_TITLE` in ui/prefs.js must equal `<title>` in public/index.html.
+- The exe contains no personal data; scan `dist/` and the unpacked app (`%LOCALAPPDATA%\DiscordAppAudioBot\app\<hash>`) before publishing a release.
 - **PID changes when the target app restarts** — handled while streaming (the session waits and re-attaches). When not streaming, pick the app again.
 - Audio: native `@discordjs/opus` 0.11 (0.10 had no Node 24 prebuild, so it silently fell back to opusscript), 128 kbps (prism-media's max; libopus' auto default was ~99 kbps). Encryption uses native AES-GCM/sodium-native — libsodium-wrappers was removed.
 - Testing setup mode: `DAAB_CONFIG_DIR=<empty dir> node src/index.js --no-window`. Testing autostart: `DAAB_RUN_VALUE=<test name>` so the real Run entry is never touched.

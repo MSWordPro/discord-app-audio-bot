@@ -23,6 +23,7 @@ const {
 const { state } = require('../bot/client');
 const { CaptureSession, listProcesses } = require('../audio/capture');
 const { BYTES_PER_MS, waitForReady, attachCaptureToConnection } = require('../audio/pipeline');
+const localQuiet = require('../audio/local-quiet');
 
 const WAIT_POLL_MS  = 2_000;
 const WAIT_LIMIT_MS = 10 * 60_000;
@@ -202,7 +203,15 @@ class AudioSessionService {
   // startup, afterwards it routes to the mid-stream error handler.
   async _startCapture(pid) {
     const session = new CaptureSession();
-    session.on('status', msg => console.log('[capture]', msg));
+    session.on('status', msg => {
+      // "Quiet on this PC" bookkeeping (see audio/local-quiet.js)
+      const duck = /^LOCAL_DUCK (.+)\|([\d.]+)$/.exec(msg);
+      if (!duck) return console.log('[capture]', msg);
+      const [, exe, level] = duck;
+      localQuiet.onDuckStarted(exe, Number(level));
+      session.once('close', () => localQuiet.onDuckEnded(exe));
+      console.log(`[capture] ${exe} turned down on this PC while streaming (Discord still gets full volume).`);
+    });
 
     let confirmed = false;
     let startupReject = () => {};
@@ -224,7 +233,7 @@ class AudioSessionService {
           }
         });
         try {
-          session.start(pid);
+          session.start(pid, false, localQuiet.captureArgs(state.targetExe));
         } catch (err) {
           clearTimeout(timer);
           reject(err);

@@ -8,6 +8,7 @@ const {
   VoiceConnectionStatus,
   entersState,
 } = require('@discordjs/voice');
+const { createDynamics } = require('./dynamics');
 
 // 48 kHz stereo s16le = 192 bytes per millisecond, 4 bytes per sample frame
 const BYTES_PER_MS = 48 * 2 * 2;
@@ -58,6 +59,9 @@ function createLiveBuffer(pcmStream) {
     while (pulling && queue.length > 0) {
       const chunk = queue.shift();
       stats.queuedBytes -= chunk.length;
+      // Muted: discard instead of sending silence, exactly like a paused
+      // source — the player idles and Discord's speaking ring goes dark.
+      if (mixer.muted) continue;
       applyGainMeter(chunk);
       pulling = out.push(chunk);
     }
@@ -124,12 +128,14 @@ function createLiveBuffer(pcmStream) {
   return { stream: out, stats };
 }
 
-// ── Volume + level meter ─────────────────────────────────────────────────────
-// One shared mixer state: the UI sets `gain`, and the stage below applies it
-// and records the post-gain peak of each channel. readLevels() returns the
-// peaks since the last read (0..1) and resets them, so a 15 Hz poller sees
+// ── Volume, dynamics + level meter ───────────────────────────────────────────
+// One shared mixer state: the UI sets `gain` (volume) and the dynamics
+// switches; the stage below applies leveler → volume → limiter (dynamics.js)
+// and records the post-processing peak of each channel. readLevels() returns
+// the peaks since the last read (0..1) and resets them, so a 15 Hz poller sees
 // a proper peak-hold per frame rather than a single sample.
-const mixer = { gain: 1, peakL: 0, peakR: 0, lastAudioAt: 0 };
+const dynamics = createDynamics();
+const mixer = { gain: 1, muted: false, peakL: 0, peakR: 0, lastAudioAt: 0, dynamics };
 
 function setGain(percent) {
   const p = Math.max(0, Math.min(200, Number(percent) || 0));
@@ -137,38 +143,30 @@ function setGain(percent) {
   return p;
 }
 
+/** { limiter, autoLevel } — either may be omitted. Returns the current pair. */
+function setDynamics({ limiter, autoLevel } = {}) {
+  if (typeof limiter === 'boolean') dynamics.state.limiter = limiter;
+  if (typeof autoLevel === 'boolean') dynamics.state.autoLevel = autoLevel;
+  return { limiter: dynamics.state.limiter, autoLevel: dynamics.state.autoLevel };
+}
+
 function readLevels() {
-  const levels = { l: mixer.peakL / 32768, r: mixer.peakR / 32768 };
+  const { limitDb, levelDb } = dynamics.readStats();
+  const levels = { l: mixer.peakL / 32768, r: mixer.peakR / 32768, limitDb, levelDb };
   mixer.peakL = 0;
   mixer.peakR = 0;
   return levels;
 }
 
-// Apply gain in place and record peaks. `chunk` is always whole frames (the
-// live buffer guarantees it) and is exclusively ours, so mutating is safe.
+// Process in place and record peaks. `chunk` is always whole frames (the live
+// buffer guarantees it) and is exclusively ours, so mutating is safe.
 // Done inside the live buffer's drain, NOT as a separate Transform — an extra
 // stream stage would add its own buffering outside the drop-oldest cap.
 function applyGainMeter(chunk) {
-  const g = mixer.gain;
-  let pl = mixer.peakL;
-  let pr = mixer.peakR;
-  for (let i = 0; i + 3 < chunk.length; i += FRAME_BYTES) {
-    let l = chunk.readInt16LE(i);
-    let r = chunk.readInt16LE(i + 2);
-    if (g !== 1) {
-      l = Math.max(-32768, Math.min(32767, Math.round(l * g)));
-      r = Math.max(-32768, Math.min(32767, Math.round(r * g)));
-      chunk.writeInt16LE(l, i);
-      chunk.writeInt16LE(r, i + 2);
-    }
-    const al = l < 0 ? -l : l;
-    const ar = r < 0 ? -r : r;
-    if (al > pl) pl = al;
-    if (ar > pr) pr = ar;
-  }
-  mixer.peakL = pl;
-  mixer.peakR = pr;
-  if (pl > 64 || pr > 64) mixer.lastAudioAt = Date.now();
+  const { peakL, peakR } = dynamics.process(chunk, mixer.gain);
+  if (peakL > mixer.peakL) mixer.peakL = peakL;
+  if (peakR > mixer.peakR) mixer.peakR = peakR;
+  if (peakL > 64 || peakR > 64) mixer.lastAudioAt = Date.now();
 }
 
 // Diagnostic tap (opt-in via DEBUG_AUDIO=1): logs KB/3s and peak amplitude.
@@ -270,4 +268,4 @@ function attachCaptureToConnection(connection, pcmStream) {
   return { player, subscription, stats };
 }
 
-module.exports = { BYTES_PER_MS, OPUS_BITRATE, createLiveBuffer, mixer, setGain, readLevels, createPcmResource, waitForReady, attachCaptureToConnection };
+module.exports = { BYTES_PER_MS, OPUS_BITRATE, createLiveBuffer, mixer, setGain, setDynamics, readLevels, createPcmResource, waitForReady, attachCaptureToConnection };

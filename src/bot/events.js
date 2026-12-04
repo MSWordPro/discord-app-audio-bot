@@ -1,7 +1,5 @@
 'use strict';
 
-const fs      = require('fs');
-const cmdsDir = require('path').join(__dirname, 'commands');
 const { MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { loadConfig } = require('../config/config');
 
@@ -21,10 +19,7 @@ function isAuthorized(interaction, ownerIds) {
 // Loads all command modules and wires event handlers onto `client`.
 function registerEvents(client) {
   const commands = new Map();
-  for (const file of fs.readdirSync(cmdsDir).filter(f => f.endsWith('.js'))) {
-    const cmd = require(`./commands/${file}`);
-    commands.set(cmd.data.name, cmd);
-  }
+  for (const cmd of require('./commands')) commands.set(cmd.data.name, cmd);
 
   let ownerIds = [];
   try {

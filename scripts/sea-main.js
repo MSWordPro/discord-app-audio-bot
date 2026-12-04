@@ -80,6 +80,7 @@ function extract() {
 const root = extract();
 const entry = path.join(root, 'src', 'index.js');
 process.env.DAAB_EXE = exe;
+process.env.DAAB_ROOT = root;
 process.chdir(root);
 process.argv = [exe, entry, ...userArgs];
 createRequire(entry)(entry);

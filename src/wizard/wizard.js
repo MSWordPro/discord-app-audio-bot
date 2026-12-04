@@ -22,7 +22,7 @@ const path = require('path');
 const { saveConfig, saveToken, getToken, loadConfig, configExists } = require('../config/config');
 const { listProcesses, pickWindow, CaptureSession } = require('../audio/capture');
 
-const HELPER = path.join(__dirname, '../../native/bin/AudioCapture.exe');
+const { HELPER } = require('../paths');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -47,11 +47,9 @@ async function checkHelper() {
   if (!fs.existsSync(HELPER)) {
     fail(`AudioCapture.exe not found at:\n     ${HELPER}`);
     console.log(`
-  ${chalk.yellow('Build instructions (needs .NET 8 SDK):')}
+  ${chalk.yellow('Build instructions (needs the .NET SDK 8 or later):')}
 
-    cd native\\AudioCapture
-    dotnet publish -c Release -r win-x64 --self-contained true ^
-      -p:PublishSingleFile=true -o ..\\bin
+    dotnet build native\\AudioCapture\\AudioCapture.csproj -c Release -o native\\bin
 
   Or download the prebuilt binary from the GitHub Releases page
   and place it at: ${HELPER}
@@ -320,11 +318,7 @@ async function saveAndDeploy(token, appId, guildId, channelId, proc) {
   info('Registering slash commands…');
   try {
     const rest     = new REST({ version: '10' }).setToken(token);
-    const cmdsDir  = path.join(__dirname, '../bot/commands');
-    const commands = fs
-      .readdirSync(cmdsDir)
-      .filter(f => f.endsWith('.js'))
-      .map(f => require(`../bot/commands/${f}`).data.toJSON());
+    const commands = require('../bot/commands').map(c => c.data.toJSON());
 
     await rest.put(
       Routes.applicationGuildCommands(appId, guildId),

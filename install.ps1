@@ -149,11 +149,12 @@ if (Test-Path $helperPath) {
 } else {
     Write-Warn "AudioCapture.exe NOT found at native\bin\"
     Write-Warn ""
-    Write-Warn "To build it (needs .NET 8 SDK — https://dotnet.microsoft.com/download/dotnet/8.0):"
+    Write-Warn "Download it from the GitHub Releases page into native\bin\, or build it"
+    Write-Warn "(needs the .NET SDK 8+ — https://dotnet.microsoft.com/download):"
     Write-Warn ""
-    Write-Warn "  dotnet publish native\AudioCapture\AudioCapture.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o native\bin"
+    Write-Warn "  dotnet build native\AudioCapture\AudioCapture.csproj -c Release -o native\bin"
     Write-Warn ""
-    Write-Warn "Run that command in this folder, then run the setup wizard."
+    Write-Warn "Run that command in this folder, then start the bot."
 }
 
 # ── Done ──────────────────────────────────────────────────────────────────────

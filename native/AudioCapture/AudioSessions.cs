@@ -59,6 +59,71 @@ namespace AudioCapture
             return pids;
         }
 
+        /// <summary>
+        /// Reads, and when <paramref name="level"/> is given sets, the mixer
+        /// volume of every session of <paramref name="exeName"/>. Returns the
+        /// number of sessions and the first one's level before the change.
+        /// </summary>
+        public static (int sessions, float? previous) SetVolume(string exeName, float? level)
+        {
+            var ctx = Guid.Empty;
+            float? prev = null;
+            int n = ForEachSession(exeName, v =>
+            {
+                if (v.GetMasterVolume(out float cur) != 0) return false;
+                if (prev == null) prev = cur;
+                if (level == null) return true;
+                float want = Math.Max(0f, Math.Min(1f, level.Value));
+                return Math.Abs(cur - want) < 1e-7f || v.SetMasterVolume(want, ref ctx) == 0;
+            });
+            return (n, prev);
+        }
+
+        // Runs `act` on the volume control of every session (on every active
+        // playback device) owned by a process named exeName. Counts successes.
+        static int ForEachSession(string exeName, Func<ISimpleAudioVolume, bool> act)
+        {
+            int changed = 0;
+            var names = new Dictionary<uint, string>();
+            string NameOf(uint pid)
+            {
+                if (names.TryGetValue(pid, out var n)) return n;
+                try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); n = p.ProcessName; }
+                catch { n = ""; }
+                names[pid] = n;
+                return n;
+            }
+
+            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+            Marshal.ThrowExceptionForHR(enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, out var devices));
+            devices.GetCount(out uint count);
+            for (uint i = 0; i < count; i++)
+            {
+                try
+                {
+                    devices.Item(i, out var device);
+                    var iid = IID_IAudioSessionManager2;
+                    Marshal.ThrowExceptionForHR(device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object mgrObj));
+                    var mgr = (IAudioSessionManager2)mgrObj;
+                    Marshal.ThrowExceptionForHR(mgr.GetSessionEnumerator(out var sessions));
+                    sessions.GetCount(out int n);
+                    for (int s = 0; s < n; s++)
+                    {
+                        try
+                        {
+                            sessions.GetSession(s, out object ctlObj);
+                            ((IAudioSessionControl2)ctlObj).GetProcessId(out uint pid);
+                            if (pid == 0 || !string.Equals(NameOf(pid), exeName, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (act((ISimpleAudioVolume)ctlObj)) changed++;
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+            return changed;
+        }
+
         const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
         /// <summary>Full exe path, or null when the process can't be queried.</summary>
@@ -135,6 +200,15 @@ namespace AudioCapture
         {
             [PreserveSig] int GetCount(out int count);
             [PreserveSig] int GetSession(int index, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+        }
+
+        [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ISimpleAudioVolume
+        {
+            [PreserveSig] int SetMasterVolume(float level, ref Guid eventContext);
+            [PreserveSig] int GetMasterVolume(out float level);
+            [PreserveSig] int SetMute(bool mute, ref Guid eventContext);
+            [PreserveSig] int GetMute(out bool mute);
         }
 
         [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

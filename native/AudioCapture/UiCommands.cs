@@ -6,7 +6,6 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Threading;
 
 namespace AudioCapture
@@ -19,7 +18,7 @@ namespace AudioCapture
         public static int Icons()
         {
             string[] paths;
-            try { paths = JsonSerializer.Deserialize<string[]>(Console.In.ReadToEnd()) ?? Array.Empty<string>(); }
+            try { paths = Json.ParseStringArray(Console.In.ReadToEnd()); }
             catch { Console.Error.WriteLine("ERROR: icons expects a JSON array of paths on stdin."); return 1; }
 
             var result = new Dictionary<string, string>();
@@ -37,32 +36,47 @@ namespace AudioCapture
                 }
                 catch { /* unreadable file — no icon */ }
             }
-            Console.WriteLine(JsonSerializer.Serialize(result));
+            Console.WriteLine(Json.Map(result));
             return 0;
         }
 
         // ── tray ───────────────────────────────────────────────────────────────
         // Notification-area icon for the bot, in plain Win32 (no WinForms — it
         // would double the helper's size).
-        // stdout lines: "open" (icon clicked / Open window), "quit" (Quit bot)
+        // stdout lines: "open" (icon clicked / Open window), "quit" (Quit bot),
+        //               "mute" (menu item or global hotkey pressed),
+        //               "hotkey ok|fail" (reply to a hotkey request)
         // stdin lines:  "tip <text>" sets the tooltip, "live 1|0" swaps the
-        //               icon's live dot. stdin EOF (bot exited) removes the icon.
+        //               icon's live dot, "muted 1|0" sets the menu label,
+        //               "hotkey <modifiers> <vk>" registers a global hotkey
+        //               (RegisterHotKey modifiers; "hotkey off" removes it),
+        //               "window <title>" names the app window (exact title),
+        //               "minimize-to-tray 1|0" hides that window from the
+        //               taskbar when it is minimised, "show" brings it back.
+        //               stdin EOF (bot exited) removes the icon.
+        // Clicking the icon restores the app window if one is open; only when
+        // there is none does it print "open" (the bot then launches one).
 
         const uint WM_DESTROY = 0x0002, WM_CLOSE = 0x0010, WM_COMMAND = 0x0111;
         const uint WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205, WM_CONTEXTMENU = 0x007B;
-        const uint WM_APP = 0x8000;
+        const uint WM_APP = 0x8000, WM_HOTKEY = 0x0312, MOD_NOREPEAT = 0x4000;
         const uint WM_TRAY = WM_APP + 1, WM_STDIN = WM_APP + 2;
         const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
         const uint NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
         const uint NOTIFYICON_VERSION = 3;
         const uint MF_STRING = 0, MF_SEPARATOR = 0x800;
         const uint TPM_RETURNCMD = 0x100, TPM_RIGHTBUTTON = 0x2;
-        const int ID_OPEN = 1, ID_QUIT = 2;
+        const int ID_OPEN = 1, ID_QUIT = 2, ID_MUTE = 3, HOTKEY_ID = 1;
+        const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016, WINEVENT_OUTOFCONTEXT = 0, WINEVENT_SKIPOWNPROCESS = 2;
+        const int SW_HIDE = 0, SW_SHOW = 5, SW_RESTORE = 9;
 
         static IntPtr _hwnd, _iconIdle, _iconLive;
         static uint _taskbarCreated;
         static string _tip = "Discord App Audio Bot";
-        static bool _live;
+        static bool _live, _muted, _hotkey, _minToTray;
+        static string _windowTitle = "";
+        static IntPtr _hiddenWindow, _winEventHook;
+        static WinEventProc? _winEventProc; // keep the delegate alive
         static readonly ConcurrentQueue<string> _inbox = new();
         static WndProc? _wndProc; // keep the delegate alive
 
@@ -89,6 +103,12 @@ namespace AudioCapture
             if (_hwnd == IntPtr.Zero) { Console.Error.WriteLine("ERROR: CreateWindowEx failed"); return 1; }
 
             AddIcon();
+
+            // Minimise-to-tray: hear about any window being minimised (out of
+            // context — no DLL injection) and hide ours from the taskbar.
+            _winEventProc = OnMinimize;
+            _winEventHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, IntPtr.Zero,
+                                            _winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
             var reader = new Thread(() =>
             {
@@ -138,6 +158,7 @@ namespace AudioCapture
         {
             IntPtr menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, (UIntPtr)ID_OPEN, "Open window");
+            AppendMenuW(menu, MF_STRING, (UIntPtr)ID_MUTE, _muted ? "Unmute stream" : "Mute stream");
             AppendMenuW(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenuW(menu, MF_STRING, (UIntPtr)ID_QUIT, "Quit bot");
             SetMenuDefaultItem(menu, ID_OPEN, 0);
@@ -145,8 +166,9 @@ namespace AudioCapture
             SetForegroundWindow(_hwnd); // required so the menu closes on outside click
             int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.X, pt.Y, 0, _hwnd, IntPtr.Zero);
             DestroyMenu(menu);
-            if (cmd == ID_OPEN) Send("open");
+            if (cmd == ID_OPEN) ShowAppWindow();
             else if (cmd == ID_QUIT) Send("quit");
+            else if (cmd == ID_MUTE) Send("mute");
         }
 
         static IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -154,7 +176,7 @@ namespace AudioCapture
             if (msg == WM_TRAY)
             {
                 uint ev = (uint)(lParam.ToInt64() & 0xFFFF);
-                if (ev == WM_LBUTTONUP) Send("open");
+                if (ev == WM_LBUTTONUP) ShowAppWindow();
                 else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) ShowMenu();
                 return IntPtr.Zero;
             }
@@ -164,9 +186,19 @@ namespace AudioCapture
                 {
                     if (line.StartsWith("tip ")) _tip = line.Substring(4);
                     else if (line.StartsWith("live ")) _live = line.EndsWith("1");
+                    else if (line.StartsWith("muted ")) _muted = line.EndsWith("1");
+                    else if (line.StartsWith("hotkey ")) SetHotkey(line.Substring(7));
+                    else if (line.StartsWith("window ")) _windowTitle = line.Substring(7);
+                    else if (line.StartsWith("minimize-to-tray ")) _minToTray = line.EndsWith("1");
+                    else if (line == "show") ShowAppWindow();
                 }
                 var d = IconData(NIF_ICON | NIF_TIP);
                 Shell_NotifyIconW(NIM_MODIFY, ref d);
+                return IntPtr.Zero;
+            }
+            if (msg == WM_HOTKEY && wParam.ToInt64() == HOTKEY_ID)
+            {
+                Send("mute");
                 return IntPtr.Zero;
             }
             if (msg == _taskbarCreated && _taskbarCreated != 0)
@@ -176,6 +208,9 @@ namespace AudioCapture
             }
             if (msg == WM_CLOSE)
             {
+                if (_hiddenWindow != IntPtr.Zero && IsWindow(_hiddenWindow))
+                    ShowWindow(_hiddenWindow, SW_SHOW); // never leave a window hidden behind us
+                if (_winEventHook != IntPtr.Zero) UnhookWinEvent(_winEventHook);
                 var d = IconData(0);
                 Shell_NotifyIconW(NIM_DELETE, ref d);
                 DestroyWindow(hwnd);
@@ -187,6 +222,57 @@ namespace AudioCapture
                 return IntPtr.Zero;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        // ── app window ─────────────────────────────────────────────────────────
+
+        static bool IsAppWindow(IntPtr hwnd)
+        {
+            if (_windowTitle.Length == 0 || hwnd == IntPtr.Zero) return false;
+            var sb = new System.Text.StringBuilder(256);
+            GetWindowTextW(hwnd, sb, sb.Capacity);
+            return sb.ToString() == _windowTitle;
+        }
+
+        static IntPtr FindAppWindow()
+        {
+            if (_hiddenWindow != IntPtr.Zero && IsWindow(_hiddenWindow) && IsAppWindow(_hiddenWindow)) return _hiddenWindow;
+            IntPtr found = IntPtr.Zero;
+            EnumWindows((h, _) =>
+            {
+                if (IsAppWindow(h)) { found = h; return false; }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        static void OnMinimize(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+        {
+            if (!_minToTray || idObject != 0 || !IsAppWindow(hwnd)) return;
+            ShowWindow(hwnd, SW_HIDE);
+            _hiddenWindow = hwnd;
+        }
+
+        // Restore the app window (hidden in the tray, minimised or behind
+        // others); if there is none, ask the bot to open one.
+        static void ShowAppWindow()
+        {
+            IntPtr h = FindAppWindow();
+            if (h == IntPtr.Zero) { _hiddenWindow = IntPtr.Zero; Send("open"); return; }
+            ShowWindow(h, SW_SHOW);
+            if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+            SetForegroundWindow(h);
+            _hiddenWindow = IntPtr.Zero;
+        }
+
+        static void SetHotkey(string spec)
+        {
+            if (_hotkey) { UnregisterHotKey(_hwnd, HOTKEY_ID); _hotkey = false; }
+            if (spec.Trim() == "off") { Send("hotkey ok"); return; }
+            var parts = spec.Split(' ');
+            if (parts.Length == 2 && uint.TryParse(parts[0], out uint mods) && uint.TryParse(parts[1], out uint vk))
+                _hotkey = RegisterHotKey(_hwnd, HOTKEY_ID, mods | MOD_NOREPEAT, vk);
+            Send(_hotkey ? "hotkey ok" : "hotkey fail");
         }
 
         // Small level-meter glyph matching the app window's favicon; a red dot
@@ -234,6 +320,8 @@ namespace AudioCapture
         // ── Win32 ──────────────────────────────────────────────────────────────
 
         delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+        delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+        delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         struct WNDCLASSEXW
@@ -287,6 +375,15 @@ namespace AudioCapture
         [DllImport("user32.dll")] static extern bool DestroyMenu(IntPtr menu);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT pt);
+        [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
+        [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr hwnd, System.Text.StringBuilder text, int max);
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string? name);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIconW(uint message, ref NOTIFYICONDATAW data);
     }

@@ -40,6 +40,21 @@ async function findRunningInstance() {
   }
 }
 
+/** Ask the running instance to restore its window. True if it handled it. */
+async function showRunningWindow(url) {
+  try {
+    const u = new URL(url);
+    const res = await fetch(`${u.origin}/api/window/show`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${u.searchParams.get('key')}` },
+      signal: AbortSignal.timeout(1500),
+    });
+    return res.ok && (await res.json()).shown === true;
+  } catch {
+    return false;
+  }
+}
+
 function writeLock(url, port) {
   try {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
@@ -84,4 +99,4 @@ function openInBrowser(url) {
   child.unref();
 }
 
-module.exports = { findRunningInstance, writeLock, clearLock, openWindow };
+module.exports = { findRunningInstance, showRunningWindow, writeLock, clearLock, openWindow };

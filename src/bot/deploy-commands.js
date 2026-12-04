@@ -1,15 +1,10 @@
 'use strict';
 
 const { REST, Routes } = require('discord.js');
-const path = require('path');
-const fs   = require('fs');
 const { getToken, loadConfig } = require('../config/config');
 
 async function deploy() {
-  const commands = fs
-    .readdirSync(path.join(__dirname, 'commands'))
-    .filter(f => f.endsWith('.js'))
-    .map(f => require(`./commands/${f}`).data.toJSON());
+  const commands = require('./commands').map(c => c.data.toJSON());
 
   let token, cfg;
   try {

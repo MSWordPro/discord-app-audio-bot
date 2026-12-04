@@ -20,6 +20,12 @@ namespace AudioCapture
 
         // Describes the mix format returned by GetMixFormat
         private bool   _isFloat;       // true = float32, false = int16
+
+        // Linear gain applied in float before the 16-bit conversion. Used with
+        // "quiet on this PC": the app's mixer volume is turned far down so the
+        // host doesn't hear it twice, and this restores the level losslessly.
+        public float Gain = 1f;
+        private float _bufGain = 1f;   // Gain, lowered for a buffer that would clip
         private int    _srcChannels;
         private int    _srcSampleRate;
         private int    _srcBytesPerFrame;
@@ -257,6 +263,7 @@ namespace AudioCapture
                 // Skipped unless --verbose so we don't scan every sample on the hot path.
                 if (Verbose)
                     DiagSample(dataPtr, numFrames, silent, flags);
+                if (!silent) PrepareGain(dataPtr, numFrames);
 
                 if (!needResample)
                 {
@@ -380,8 +387,8 @@ namespace AudioCapture
             if (_isFloat)
             {
                 float* fSrc = (float*)src + frame * channels;
-                float fL = fSrc[0];
-                float fR = channels >= 2 ? fSrc[1] : fL;
+                float fL = fSrc[0] * _bufGain;
+                float fR = (channels >= 2 ? fSrc[1] : fSrc[0]) * _bufGain;
                 L = FloatToS16(fL);
                 R = FloatToS16(fR);
             }
@@ -391,6 +398,22 @@ namespace AudioCapture
                 L = sSrc[0];
                 R = channels >= 2 ? sSrc[1] : L;
             }
+        }
+
+        // With a large Gain (the app turned far down in the mixer), a session
+        // that is briefly NOT turned down (a new browser tab, before the duck
+        // loop catches it) would be multiplied into a full-scale blast. Such a
+        // buffer is scaled to peak at 0 dBFS instead; the bot's limiter does
+        // the rest.
+        private unsafe void PrepareGain(IntPtr dataPtr, uint numFrames)
+        {
+            _bufGain = Gain;
+            if (!_isFloat || Gain <= 1f) return;
+            float* p = (float*)dataPtr.ToPointer();
+            long n = (long)numFrames * _srcChannels;
+            float peak = 0f;
+            for (long i = 0; i < n; i++) { float a = p[i] < 0 ? -p[i] : p[i]; if (a > peak) peak = a; }
+            if (peak * Gain > 1f) _bufGain = 1f / peak;
         }
 
         private static short FloatToS16(float f)
@@ -488,7 +511,7 @@ namespace AudioCapture
 
     // COM completion handler — marshalled as a COM object into the OS callback
     [ClassInterface(ClassInterfaceType.None)]
-    internal sealed class CompletionHandler : IActivateAudioInterfaceCompletionHandler
+    internal sealed class CompletionHandler : IActivateAudioInterfaceCompletionHandler, IAgileObject
     {
         private readonly ManualResetEventSlim _done = new(false);
         private IAudioClient? _result;

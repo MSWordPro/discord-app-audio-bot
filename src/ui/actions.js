@@ -63,6 +63,8 @@ function getStatus() {
     waiting:   session.getWaiting(),
     silentMs:  state.player && mixer.lastAudioAt ? Date.now() - mixer.lastAudioAt : null,
     volume:    volume.getVolume(),
+    muted:     volume.isMuted(),
+    audio:     volume.getAudioOptions(),
   };
 }
 
@@ -145,7 +147,7 @@ async function pickByClick() {
 }
 
 // ── Volume (shared with /volume) ─────────────────────────────────────────────
-const { setVolume, initVolumeFromConfig } = volume;
+const { setVolume, initVolumeFromConfig, setMuted } = volume;
 
 // ── Setup + settings ─────────────────────────────────────────────────────────
 // The token entered during setup stays server-side between steps; the
@@ -259,6 +261,6 @@ function cancelPendingToken() { pendingToken = null; }
 
 module.exports = {
   getStatus, listVoiceChannels, joinChannel, leaveChannel, setSource, processes,
-  pickByClick, setVolume, initVolumeFromConfig, checkToken, setupChannels,
+  pickByClick, setVolume, setMuted, initVolumeFromConfig, checkToken, setupChannels,
   refreshGuilds, saveSettings, getSettings, redeployCommands, cancelPendingToken,
 };

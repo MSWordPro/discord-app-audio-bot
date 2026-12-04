@@ -7,11 +7,10 @@
 // reg.exe is called with an argument array — never through a shell.
 
 const { execFile } = require('child_process');
-const path = require('path');
 
 const KEY   = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const VALUE = process.env.DAAB_RUN_VALUE || 'DiscordAppAudioBot'; // override for tests
-const TARGET = process.env.DAAB_EXE || path.resolve(__dirname, '../../start-hidden.vbs');
+const TARGET = process.env.DAAB_EXE || require('../paths').START_HIDDEN_VBS;
 
 function command() {
   return process.env.DAAB_EXE

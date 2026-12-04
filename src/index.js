@@ -39,7 +39,7 @@ async function startBot() {
   const running = await launcher.findRunningInstance();
   if (running) {
     console.log('The bot is already running — opening its window.');
-    if (!noWindow) launcher.openWindow(running);
+    if (!noWindow && !(await launcher.showRunningWindow(running))) launcher.openWindow(running);
     return;
   }
 
@@ -48,10 +48,13 @@ async function startBot() {
   const { initVolumeFromConfig } = require('./audio/volume');
   const actions     = require('./ui/actions');
   const tray        = require('./ui/tray');
-  const { startUiServer } = require('./ui/server');
+  const { startUiServer, broadcastStatus } = require('./ui/server');
+  const prefs       = require('./ui/prefs');
   const { hasUsableToken, loadConfig, configExists } = require('./config/config');
 
   initVolumeFromConfig();
+  require('./audio/local-quiet').setEnabled((() => { try { return loadConfig().quietLocally !== false; } catch { return true; } })());
+  await require('./audio/local-quiet').recoverAtStartup().catch(() => {});
 
   // ── Graceful shutdown ────────────────────────────────────────────────────────
   let shuttingDown = false;
@@ -80,7 +83,10 @@ async function startBot() {
     tray.startTray({
       onOpen: () => launcher.openWindow(url),
       onQuit: () => shutdown('Quit from the tray'),
+      onMute: () => { actions.setMuted(); broadcastStatus(); },
     });
+    prefs.initPrefs({ getClient: runtime.getClient, getSessionStatus: () => session.status })
+      .catch(err => console.warn('[ui] Preferences:', err.message));
     setInterval(() => {
       const s = actions.getStatus();
       const live = s.session === 'streaming';
@@ -90,7 +96,7 @@ async function startBot() {
         : s.bot.phase === 'setup' ? 'Discord App Audio Bot (click to finish setup)'
         : s.bot.phase === 'error' ? 'Discord App Audio Bot (needs attention)'
         : 'Discord App Audio Bot (off air)';
-      tray.updateTray({ tip, live });
+      tray.updateTray({ tip: s.muted && live ? `${tip} (muted)` : tip, live, muted: s.muted });
     }, 1000).unref();
   }
 

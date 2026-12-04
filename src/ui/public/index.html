@@ -3,34 +3,40 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>App Audio → Discord</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23141A26'/%3E%3Crect x='7' y='14' width='3' height='9' rx='1.5' fill='%2346D39A'/%3E%3Crect x='12.5' y='9' width='3' height='14' rx='1.5' fill='%2346D39A'/%3E%3Crect x='18' y='12' width='3' height='11' rx='1.5' fill='%23F2B23E'/%3E%3Crect x='23.5' y='17' width='3' height='6' rx='1.5' fill='%2346D39A'/%3E%3C/svg%3E" />
+<title>App Audio Bot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23282C34'/%3E%3Crect x='7' y='14' width='3' height='9' rx='1.5' fill='%234FE0A0'/%3E%3Crect x='12.5' y='9' width='3' height='14' rx='1.5' fill='%234FE0A0'/%3E%3Crect x='18' y='12' width='3' height='11' rx='1.5' fill='%23FFB547'/%3E%3Crect x='23.5' y='17' width='3' height='6' rx='1.5' fill='%23A592FF'/%3E%3C/svg%3E" />
 <style>
   :root {
-    --ink:    #141A26;
-    --desk:   #1C2433;
-    --raised: #242E40;
-    --well:   #0F141E;
-    --line:   #2E3A50;
-    --text:   #E4E8F1;
-    --muted:  #8F9AB2;
-    --faint:  #5D6880;
-    --signal: #46D39A;
-    --amber:  #F2B23E;
-    --clip:   #F0584A;
-    --focus:  #8DB8FF;
+    color-scheme: dark;
+    --bg:      #16181D;
+    --panel:   #1F2228;
+    --panel-2: #282C34;
+    --well:    #101216;
+    --line:    #30353F;
+    --line-2:  #252930;
+    --text:    #ECEEF2;
+    --muted:   #9AA1AD;
+    --faint:   #646B78;
+    --live:    #FF4F40;
+    --signal:  #4FE0A0;
+    --warm:    #FFB547;
+    --proc:    #A592FF;
+    --focus:   #7FB2FF;
 
     --display: 'Bahnschrift', 'DIN Alternate', 'Segoe UI', sans-serif;
     --body:    'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --mono:    'Cascadia Mono', Consolas, monospace;
 
-    --r-panel: 14px;
-    --r-ctl:   8px;
+    --r-win:  18px;
+    --r-ctl:  10px;
   }
 
   *, *::before, *::after { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
-    background: var(--ink);
+    background:
+      radial-gradient(1200px 500px at 50% -260px, rgba(165,146,255,.07), transparent 70%),
+      var(--bg);
     color: var(--text);
     font: 14px/1.5 var(--body);
     -webkit-font-smoothing: antialiased;
@@ -39,130 +45,153 @@
   button, input, select, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   [hidden] { display: none !important; }
+  .num { font-family: var(--display); font-variant-numeric: tabular-nums; }
 
   #app { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
 
-  /* ── Top bar ─────────────────────────────────────────────── */
-  .bar {
-    display: flex; align-items: center; gap: 14px;
-    padding: 14px 22px;
-    border-bottom: 1px solid var(--line);
-  }
+  /* ── Header ─────────────────────────────────────────────── */
+  .bar { display: flex; align-items: center; gap: 14px; padding: 14px 22px 12px; }
+  .mark { width: 30px; height: 30px; flex: none; }
+  .identity { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+  .identity b { font: 600 15px/1.2 var(--display); letter-spacing: .01em; }
+  .identity span { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .identity span.err { color: #FF8A7E; }
+  .bar .spacer { flex: 1; }
+
   .lamp {
-    display: flex; align-items: center; gap: 10px;
-    font-family: var(--display); font-weight: 600; font-size: 15px; letter-spacing: .02em;
-    padding: 6px 14px 6px 10px; border-radius: 999px;
-    background: var(--desk); color: var(--muted);
-    border: 1px solid var(--line);
+    display: inline-flex; align-items: center; gap: 9px;
+    font: 600 13px/1 var(--display); letter-spacing: .06em;
+    padding: 8px 14px 8px 11px; border-radius: 999px;
+    background: var(--panel); color: var(--muted); border: 1px solid var(--line);
     transition: background .25s, color .25s, border-color .25s;
   }
-  .lamp i { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); transition: background .25s, box-shadow .25s; }
-  .lamp.live { color: #fff; background: #3A1D22; border-color: #6B2A2E; }
-  .lamp.live i { background: var(--clip); box-shadow: 0 0 0 3px rgba(240,88,74,.25), 0 0 14px var(--clip); }
-  .lamp.busy i { background: var(--amber); }
-
-  .identity { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-  .identity b { font-family: var(--display); font-weight: 600; font-size: 15px; }
-  .identity span { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .identity span.err { color: var(--clip); }
-  .bar .spacer { flex: 1; }
+  .lamp i { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); transition: background .25s, box-shadow .25s; }
+  .lamp.live { color: #fff; background: #3B1C1A; border-color: #7A2C25; }
+  .lamp.live i { background: var(--live); box-shadow: 0 0 0 3px rgba(255,79,64,.22), 0 0 14px var(--live); animation: tally 2.4s ease-in-out infinite; }
+  .lamp.busy i { background: var(--warm); }
+  .lamp.muted { color: var(--text); background: #2E2A1C; border-color: #6B5A26; }
+  .lamp.muted i { background: var(--warm); box-shadow: none; animation: none; }
+  @keyframes tally { 50% { box-shadow: 0 0 0 5px rgba(255,79,64,.10), 0 0 6px var(--live); } }
 
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    border: 1px solid var(--line); background: var(--desk);
+    border: 1px solid var(--line); background: var(--panel-2);
     padding: 8px 14px; border-radius: var(--r-ctl); cursor: pointer;
     font-weight: 500; white-space: nowrap;
+    transition: background .15s, border-color .15s, color .15s;
   }
-  .btn:hover:not(:disabled) { background: var(--raised); }
+  .btn:hover:not(:disabled) { background: #313640; }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
   .btn.quiet { background: transparent; border-color: transparent; color: var(--muted); }
-  .btn.quiet:hover:not(:disabled) { color: var(--text); background: var(--desk); }
-  .btn.primary { background: var(--signal); border-color: var(--signal); color: #0B2A1D; font-weight: 600; }
-  .btn.primary:hover:not(:disabled) { background: #5FE0AB; }
-  .btn.danger { border-color: #6B2A2E; color: #FFB4AA; }
-  .btn.danger:hover:not(:disabled) { background: #3A1D22; }
+  .btn.quiet:hover:not(:disabled) { color: var(--text); background: var(--panel); }
+  .btn.primary { background: var(--text); border-color: var(--text); color: #15171B; font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { background: #fff; }
+  .btn.onair { background: var(--live); border-color: var(--live); color: #fff; font-weight: 600; }
+  .btn.onair:hover:not(:disabled) { background: #FF6658; }
+  .btn.danger { border-color: #6E2B26; color: #FFB0A6; background: transparent; }
+  .btn.danger:hover:not(:disabled) { background: #3B1C1A; }
   .btn svg { width: 16px; height: 16px; flex: none; }
+  .icon-btn { padding: 8px; }
 
   main { overflow: auto; }
 
-  /* ── Desk: source → signal → channel ─────────────────────── */
-  .desk {
-    max-width: 1080px; margin: 0 auto; padding: 36px 28px 28px;
-    display: grid; grid-template-columns: minmax(0,1fr) minmax(250px, 1.05fr) minmax(0,1fr);
-    grid-template-areas: "src sig chan" "go go go" "health health health";
-    gap: 0 0; row-gap: 26px; align-items: stretch;
-  }
+  /* ── Desk ────────────────────────────────────────────────── */
+  .desk { max-width: 1060px; margin: 0 auto; padding: 18px 26px 26px; display: flex; flex-direction: column; gap: 18px; }
+
+  .route { display: grid; grid-template-columns: minmax(0,1fr) 120px minmax(0,1fr); align-items: stretch; }
   .endpoint {
-    background: var(--desk); border: 1px solid var(--line); border-radius: var(--r-panel);
-    padding: 20px; display: flex; flex-direction: column; gap: 14px; min-height: 236px;
+    background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-win);
+    padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; min-height: 186px;
   }
-  .endpoint h2 { margin: 0; font: 600 13px/1 var(--display); color: var(--muted); letter-spacing: .03em; }
-  .endpoint .who { display: flex; gap: 14px; align-items: center; min-width: 0; }
-  .endpoint .who > div { min-width: 0; }
-  .endpoint .title {
-    font: 600 20px/1.2 var(--display); margin: 0;
+  .endpoint h2 { margin: 0; font: 500 12.5px/1 var(--display); color: var(--muted); letter-spacing: .04em; }
+  .who { display: flex; gap: 14px; align-items: center; min-width: 0; }
+  .who > div { min-width: 0; }
+  .title {
+    font: 600 21px/1.2 var(--display); margin: 0;
     overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   }
-  .endpoint .sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .endpoint .empty { color: var(--muted); }
-  .endpoint .foot { margin-top: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .note { font-size: 12.5px; color: var(--amber); }
-  .note.err { color: var(--clip); }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--muted); margin: 0; max-width: 34ch; }
+  .foot { margin-top: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .note { font-size: 12.5px; color: var(--warm); }
+  .note.err { color: #FF8A7E; }
+
+  /* patch cable between the two endpoints */
+  .cable { position: relative; display: grid; place-items: center; }
+  .cable::before {
+    content: ''; position: absolute; left: -1px; right: -1px; top: 50%; height: 3px; margin-top: -1.5px;
+    background: var(--line); border-radius: 2px;
+  }
+  .cable .jack {
+    position: relative; width: 38px; height: 38px; border-radius: 50%;
+    background: var(--panel-2); border: 1px solid var(--line); display: grid; place-items: center; color: var(--faint);
+  }
+  .cable .jack svg { width: 18px; height: 18px; }
+  .live .cable::before {
+    background: repeating-linear-gradient(90deg, var(--live) 0 12px, rgba(255,79,64,.25) 12px 20px);
+    background-size: 20px 3px; animation: flow .7s linear infinite;
+  }
+  .live .cable .jack { color: #fff; background: var(--live); border-color: var(--live); box-shadow: 0 0 22px rgba(255,79,64,.45); }
+  .muted .cable::before { background: repeating-linear-gradient(90deg, var(--warm) 0 4px, transparent 4px 10px); animation: none; }
+  .muted .cable .jack { background: #2E2A1C; border-color: #6B5A26; color: var(--warm); box-shadow: none; }
+  @keyframes flow { to { background-position: 20px 0; } }
 
   .appicon {
-    width: 52px; height: 52px; border-radius: 12px; flex: none;
-    display: grid; place-items: center; background: var(--raised);
+    width: 54px; height: 54px; border-radius: 14px; flex: none;
+    display: grid; place-items: center; background: var(--panel-2);
     font: 600 22px/1 var(--display); color: var(--text);
   }
-  .appicon img { width: 36px; height: 36px; image-rendering: auto; }
-  .appicon.sm { width: 34px; height: 34px; border-radius: 9px; font-size: 15px; }
+  .appicon img { width: 36px; height: 36px; }
+  .appicon svg { width: 26px; height: 26px; }
+  .appicon.sm { width: 34px; height: 34px; border-radius: 10px; font-size: 15px; }
   .appicon.sm img { width: 24px; height: 24px; }
 
   .listeners { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
   .faces { display: flex; }
   .faces span {
     width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
-    font: 600 11px/1 var(--display); color: var(--ink); border: 2px solid var(--desk); margin-left: -7px;
+    font: 600 11px/1 var(--display); color: #15171B; border: 2px solid var(--panel); margin-left: -7px;
   }
   .faces span:first-child { margin-left: 0; }
 
-  /* the signal path */
-  .signal { grid-area: sig; position: relative; display: flex; flex-direction: column; justify-content: center; padding: 0 22px; gap: 18px; }
-  .wire { position: absolute; left: 0; right: 0; top: 50%; height: 2px; background: var(--line); z-index: 0; }
-  .live .wire {
-    background: repeating-linear-gradient(90deg, var(--signal) 0 10px, transparent 10px 18px);
-    background-size: 18px 2px;
-    animation: flow .6s linear infinite;
+  /* ── Processing strip: meter + volume + dynamics ─────────── */
+  .strip {
+    background: var(--well); border: 1px solid var(--line-2); border-radius: var(--r-win);
+    padding: 18px 22px 16px; display: grid; gap: 16px;
   }
-  @keyframes flow { to { background-position: 18px 0; } }
-
-  .meter {
-    position: relative; z-index: 1;
-    background: var(--well); border: 1px solid var(--line); border-radius: 12px;
-    padding: 16px 16px 12px;
-  }
-  .meter-row { display: grid; grid-template-columns: 14px 1fr; align-items: center; gap: 10px; }
-  .meter-row + .meter-row { margin-top: 8px; }
-  .meter-row b { font: 600 11px/1 var(--display); color: var(--faint); }
-  .track { position: relative; height: 14px; border-radius: 3px; overflow: hidden; background: #192130; }
+  .meter { display: grid; grid-template-columns: 16px 1fr; gap: 7px 10px; align-items: center; }
+  .meter b { font: 600 11px/1 var(--display); color: var(--faint); }
+  .track { position: relative; height: 18px; border-radius: 4px; overflow: hidden; background: #1A1D23; }
   .track .fill {
     position: absolute; inset: 0;
-    background: linear-gradient(90deg, var(--signal) 0 72%, var(--amber) 72% 90%, var(--clip) 90%);
-    -webkit-mask: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
-            mask: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+    background: linear-gradient(90deg, var(--signal) 0 75%, var(--warm) 75% 89.6%, var(--live) 89.6%);
+    -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
+            mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
     clip-path: inset(0 100% 0 0);
   }
   .track .hold { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); left: 0; opacity: 0; }
-  .scale { display: grid; grid-template-columns: 14px 1fr; gap: 10px; margin-top: 6px; }
-  .scale div { position: relative; height: 12px; font: 10.5px/1 var(--display); color: var(--faint); }
+  /* limiter gain reduction hangs from the ceiling marker leftwards */
+  .track .gr { position: absolute; top: 0; height: 4px; right: calc(100% - var(--ceil)); width: 0; background: var(--proc); border-radius: 0 0 2px 2px; }
+  .track .ceil { position: absolute; top: 0; bottom: 0; left: var(--ceil); width: 1px; background: rgba(236,238,242,.35); }
+  .scale { position: relative; height: 12px; grid-column: 2; font: 10.5px/1 var(--display); color: var(--faint); }
   .scale span { position: absolute; transform: translateX(-50%); }
-  .scale span:last-child { transform: translateX(-100%); }
-  .scale-unit { position: absolute; left: 16px; bottom: 12px; font: 10.5px/1 var(--display); color: var(--faint); }
+  .scale span.end { transform: translateX(-100%); white-space: nowrap; }
 
-  .volume { position: relative; z-index: 1; background: var(--well); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
-  .volume label { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
-  .volume output { font: 600 15px/1 var(--display); color: var(--text); font-variant-numeric: tabular-nums; }
-  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; background: transparent; cursor: pointer; }
+  .controls { display: grid; grid-template-columns: auto minmax(200px, 1fr) auto; gap: 18px; align-items: center; }
+  .mute {
+    display: inline-flex; align-items: center; gap: 10px; padding: 9px 14px 9px 11px;
+    border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--panel-2); cursor: pointer;
+  }
+  .mute:hover { background: #313640; }
+  .mute svg { width: 20px; height: 20px; }
+  .mute .kbd { font: 11px/1 var(--display); color: var(--faint); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
+  .mute[aria-pressed=true] { background: #2E2A1C; border-color: #6B5A26; color: var(--warm); }
+
+  .volume label { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--muted); margin-bottom: 2px; }
+  .volume output { font: 600 16px/1 var(--display); color: var(--text); font-variant-numeric: tabular-nums; }
+  .volume .marks { display: flex; justify-content: space-between; font: 10.5px/1 var(--display); color: var(--faint); }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 24px; background: transparent; cursor: pointer; }
   input[type=range]::-webkit-slider-runnable-track {
     height: 4px; border-radius: 2px;
     background: linear-gradient(90deg, var(--text) 0 var(--pct, 50%), var(--line) var(--pct, 50%));
@@ -171,86 +200,93 @@
     -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; margin-top: -7px;
     background: var(--text); border: 3px solid var(--well);
   }
-  .volume .marks { display: flex; justify-content: space-between; font: 10.5px/1 var(--display); color: var(--faint); }
 
-  .golive { grid-area: go; display: flex; justify-content: center; align-items: center; gap: 14px; }
-  .golive .btn { min-width: 190px; padding: 13px 26px; font-size: 15px; font-family: var(--display); letter-spacing: .02em; }
+  .dyn { display: flex; flex-direction: column; gap: 6px; }
+  .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; font-size: 13px; }
+  .switch .ro { margin-left: auto; padding-left: 10px; font: 600 12px/1 var(--display); color: var(--proc); font-variant-numeric: tabular-nums; min-width: 6ch; text-align: right; }
+  .switch button {
+    width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2);
+    position: relative; cursor: pointer; flex: none; padding: 0;
+  }
+  .switch button::after {
+    content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--muted); transition: transform .15s, background .15s;
+  }
+  .switch button[aria-checked=true] { background: #3A3366; border-color: #5D52A8; }
+  .switch button[aria-checked=true]::after { transform: translateX(14px); background: var(--proc); }
+
+  .golive { display: flex; justify-content: center; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .golive .btn { min-width: 200px; padding: 13px 26px; font: 600 15px/1 var(--display); letter-spacing: .03em; border-radius: 999px; }
   .golive .hint { color: var(--muted); font-size: 12.5px; }
-
-  .health { grid-area: health; display: flex; justify-content: center; gap: 30px; color: var(--muted); font-size: 12.5px; }
+  .health { display: flex; justify-content: center; gap: 28px; color: var(--muted); font-size: 12.5px; }
   .health b { font: 600 14px/1 var(--display); color: var(--text); font-variant-numeric: tabular-nums; margin-right: 5px; }
 
-  #src { grid-area: src; } #chan { grid-area: chan; }
-
   /* ── Activity drawer ─────────────────────────────────────── */
-  .activity { border-top: 1px solid var(--line); background: var(--well); }
+  .activity { border-top: 1px solid var(--line-2); background: var(--well); }
   .activity summary {
     list-style: none; cursor: pointer; display: flex; gap: 12px; align-items: center;
     padding: 9px 22px; color: var(--muted); font-size: 12.5px;
   }
   .activity summary::-webkit-details-marker { display: none; }
   .activity summary b { font-family: var(--display); font-weight: 600; color: var(--text); flex: none; }
-  .activity summary .last { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: Consolas, monospace; font-size: 12px; }
+  .activity summary .last { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 12px var(--mono); }
+  .activity summary .last.error { color: #FF9C90; } .activity summary .last.warn { color: var(--warm); }
   .activity summary .chev { transition: transform .2s; }
   .activity[open] summary .chev { transform: rotate(180deg); }
-  #log {
-    height: 34vh; overflow-y: auto; padding: 4px 22px 14px;
-    font: 12px/1.65 'Cascadia Mono', Consolas, monospace;
-  }
+  #log { height: 32vh; overflow-y: auto; padding: 4px 22px 14px; font: 12px/1.65 var(--mono); }
   #log div { display: flex; gap: 10px; }
   #log time { color: var(--faint); flex: none; }
-  #log .error { color: #FF9C90; } #log .warn { color: var(--amber); } #log .dim { color: var(--faint); }
+  #log .error { color: #FF9C90; } #log .warn { color: var(--warm); } #log .dim { color: var(--faint); }
 
   /* ── Sheets (pickers, settings) ──────────────────────────── */
-  .scrim { position: fixed; inset: 0; background: rgba(7,10,16,.66); z-index: 50; display: flex; justify-content: flex-end; }
+  .scrim { position: fixed; inset: 0; background: rgba(8,9,12,.62); z-index: 50; display: flex; justify-content: flex-end; backdrop-filter: blur(2px); }
   .sheet {
-    width: min(520px, 100vw); height: 100%; background: var(--desk); border-left: 1px solid var(--line);
+    width: min(540px, 100vw); height: 100%; background: var(--panel); border-left: 1px solid var(--line);
     display: flex; flex-direction: column; animation: slide .18s ease-out;
   }
   @keyframes slide { from { transform: translateX(28px); opacity: 0; } }
   .sheet header { display: flex; align-items: center; gap: 10px; padding: 18px 20px 12px; }
-  .sheet header h2 { margin: 0; flex: 1; font: 600 19px/1.2 var(--display); }
+  .sheet header h2 { margin: 0; flex: 1; font: 600 20px/1.2 var(--display); }
   .sheet .tools { padding: 0 20px 12px; display: flex; gap: 8px; }
   .sheet .body { flex: 1; overflow-y: auto; padding: 4px 12px 20px; }
   .sheet footer { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
   .sheet footer .msg { margin-right: auto; font-size: 12.5px; color: var(--muted); }
 
-  .search {
-    flex: 1; background: var(--well); border: 1px solid var(--line); border-radius: var(--r-ctl);
-    padding: 8px 12px; outline: none;
-  }
+  .search { flex: 1; background: var(--well); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 9px 12px; outline: none; }
   .search:focus { border-color: var(--focus); }
 
-  .group-h { font: 600 12.5px/1 var(--display); color: var(--muted); padding: 16px 8px 8px; letter-spacing: .02em; }
+  .group-h { font: 500 12.5px/1 var(--display); color: var(--muted); padding: 16px 8px 8px; letter-spacing: .03em; }
   .row {
     display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
-    padding: 9px 8px; border-radius: 10px; border: 0; background: transparent; cursor: pointer;
+    padding: 9px 8px; border-radius: 12px; border: 0; background: transparent; cursor: pointer;
   }
-  .row:hover { background: var(--raised); }
-  .row.on { background: #1F3A33; }
+  .row:hover { background: var(--panel-2); }
+  .row.on { background: #2A2742; }
   .row .main { flex: 1; min-width: 0; }
   .row .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .tag { font-size: 11.5px; color: var(--muted); flex: none; }
-  .row .tag.ok { color: var(--signal); }
+  .row .tag.ok { color: var(--proc); }
   .row .tag.playing { color: var(--signal); display: inline-flex; align-items: center; gap: 6px; }
   .row .tag.playing::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
   .row:disabled { cursor: not-allowed; opacity: .5; }
   .sub-rows { margin-left: 46px; border-left: 1px solid var(--line); padding-left: 6px; }
   .empty-state { padding: 30px 12px; color: var(--muted); text-align: center; }
-  .changlyph { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--raised); color: var(--muted); flex: none; }
+  .changlyph { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--panel-2); color: var(--muted); flex: none; }
   .changlyph svg { width: 18px; height: 18px; }
   .guildicon { width: 22px; height: 22px; border-radius: 6px; vertical-align: -6px; margin-right: 8px; }
 
   .clickpick {
-    margin: 4px 8px 6px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line);
+    margin: 4px 8px 6px; padding: 14px; border-radius: 14px; border: 1px dashed var(--line);
     display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: 13px;
   }
-  .clickpick.armed { border-color: var(--amber); color: var(--text); }
+  .clickpick.armed { border-color: var(--warm); color: var(--text); }
 
   /* forms */
-  .field { padding: 6px 8px 18px; }
-  .field > label, .field > .lbl { display: block; font: 600 13.5px/1.3 var(--display); margin-bottom: 4px; }
+  .section-h { font: 600 15px/1.2 var(--display); padding: 18px 8px 4px; margin: 0; }
+  .section-h:first-child { padding-top: 4px; }
+  .field { padding: 6px 8px 14px; }
+  .field > label, .field > .lbl { display: block; font: 600 13.5px/1.3 var(--body); margin-bottom: 4px; }
   .field p { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; max-width: 62ch; }
   .field a { color: var(--focus); }
   .input, select.input, textarea.input {
@@ -258,28 +294,31 @@
     padding: 9px 12px; outline: none;
   }
   .input:focus { border-color: var(--focus); }
-  textarea.input { min-height: 70px; resize: vertical; font-family: Consolas, monospace; font-size: 12.5px; }
+  textarea.input { min-height: 70px; resize: vertical; font: 12.5px var(--mono); }
   .inline { display: flex; gap: 8px; }
   .field > label.radio { font: inherit; margin: 0; }
   .radio { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
-  .radio input { margin-top: 4px; accent-color: var(--signal); }
+  .radio input { margin-top: 4px; accent-color: var(--proc); }
+  .field .switch { padding: 6px 0; }
   .ok-line { color: var(--signal); font-size: 12.5px; }
-  .err-line { color: var(--clip); font-size: 12.5px; }
+  .err-line { color: #FF8A7E; font-size: 12.5px; }
+  .keycap { font: 600 14px/1 var(--display); letter-spacing: .02em; text-align: center; cursor: pointer; caret-color: transparent; }
+  .keycap.listening { border-color: var(--proc); color: var(--proc); }
 
   /* ── Setup ───────────────────────────────────────────────── */
-  .setup { max-width: 640px; margin: 0 auto; padding: 40px 28px 60px; }
-  .setup h1 { font: 600 30px/1.15 var(--display); margin: 0 0 8px; letter-spacing: -.005em; }
+  .setup { max-width: 640px; margin: 0 auto; padding: 32px 28px 60px; }
+  .setup h1 { font: 600 32px/1.12 var(--display); margin: 0 0 10px; letter-spacing: -.005em; }
   .setup > p { color: var(--muted); margin: 0 0 28px; max-width: 58ch; }
   .steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
   .step { position: relative; padding: 0 0 26px 50px; counter-increment: step; }
   .step::before {
     content: counter(step); position: absolute; left: 0; top: -2px;
     width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
-    font: 600 14px/1 var(--display); background: var(--desk); border: 1px solid var(--line); color: var(--muted);
+    font: 600 14px/1 var(--display); background: var(--panel); border: 1px solid var(--line); color: var(--muted);
   }
   .step::after { content: ''; position: absolute; left: 15px; top: 32px; bottom: 4px; width: 1px; background: var(--line); }
   .step:last-child::after { display: none; }
-  .step.done::before { content: '✓'; background: #1F3A33; border-color: #2E6B55; color: var(--signal); }
+  .step.done::before { content: '✓'; background: #2A2742; border-color: #5D52A8; color: var(--proc); }
   .step.current::before { border-color: var(--text); color: var(--text); }
   .step h3 { margin: 2px 0 6px; font: 600 17px/1.3 var(--display); }
   .step.todo h3 { color: var(--faint); }
@@ -288,26 +327,26 @@
   .step .content p { margin: 0 0 10px; color: var(--muted); font-size: 13px; max-width: 58ch; }
   .step .content a { color: var(--focus); }
   .choice-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-  .choice-list .row { background: var(--desk); border: 1px solid var(--line); }
-  .choice-list .row:hover { background: var(--raised); }
+  .choice-list .row { background: var(--panel); border: 1px solid var(--line-2); }
+  .choice-list .row:hover { background: var(--panel-2); }
 
   /* ── Toast + closed screen ───────────────────────────────── */
   #toast {
     position: fixed; left: 50%; bottom: 58px; transform: translateX(-50%) translateY(10px);
-    background: var(--text); color: var(--ink); padding: 10px 16px; border-radius: 10px; font-weight: 500;
+    background: var(--text); color: #15171B; padding: 10px 16px; border-radius: 12px; font-weight: 500;
     opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 80; max-width: 80vw;
   }
   #toast.show { opacity: 1; transform: translateX(-50%); }
-  #toast.err { background: #FFB4AA; color: #3A1210; }
+  #toast.err { background: #FFB0A6; color: #3A1210; }
   .closed { height: 100vh; display: grid; place-items: center; text-align: center; padding: 30px; }
   .closed h1 { font: 600 26px/1.2 var(--display); margin: 0 0 8px; }
   .closed p { color: var(--muted); margin: 0; max-width: 46ch; }
 
-  @media (max-width: 820px) {
-    .desk { grid-template-columns: 1fr; grid-template-areas: "src" "sig" "chan" "go" "health"; row-gap: 16px; }
-    .signal { padding: 0; }
-    .wire { display: none; }
-    .endpoint { min-height: 0; }
+  @media (max-width: 860px) {
+    .route { grid-template-columns: 1fr; gap: 0; }
+    .cable { height: 44px; }
+    .cable::before { left: 50%; right: auto; top: 0; bottom: 0; width: 3px; height: auto; margin: 0 0 0 -1.5px; }
+    .controls { grid-template-columns: 1fr; }
     .health { flex-wrap: wrap; gap: 14px; }
     .bar { padding: 12px 14px; }
     .identity span { display: none; }
@@ -320,16 +359,16 @@
 <body>
 <div id="app">
   <div class="bar">
-    <div class="lamp" id="lamp"><i></i><span id="lamp-text">Off air</span></div>
-    <div class="identity"><b id="bot-name">App Audio → Discord</b><span id="bot-sub">Starting…</span></div>
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#282C34"/><rect x="7" y="14" width="3" height="9" rx="1.5" fill="#4FE0A0"/><rect x="12.5" y="9" width="3" height="14" rx="1.5" fill="#4FE0A0"/><rect x="18" y="12" width="3" height="11" rx="1.5" fill="#FFB547"/><rect x="23.5" y="17" width="3" height="6" rx="1.5" fill="#A592FF"/></svg>
+    <div class="identity"><b id="bot-name">App Audio Bot</b><span id="bot-sub">Starting…</span></div>
     <div class="spacer"></div>
+    <div class="lamp" id="lamp" role="status"><i></i><span id="lamp-text">Off air</span></div>
     <button class="btn quiet" id="btn-settings" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       Settings
     </button>
-    <button class="btn quiet" id="btn-quit" type="button" title="Stop streaming and close the bot">
+    <button class="btn quiet icon-btn" id="btn-quit" type="button" title="Quit the bot" aria-label="Quit the bot">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg>
-      Quit bot
     </button>
   </div>
 
@@ -398,6 +437,9 @@ function fill(el, ...kids) {
 const ICON = {
   speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  muted: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></svg>',
   cursor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" width="22" height="22"><path d="m4 3 7 17 2.5-7.5L21 10z"/></svg>',
 };
 
@@ -423,6 +465,8 @@ async function run(btn, fn) {
   }
 }
 
+const BROWSER_SUFFIX = /\s+[-–—]\s+(Google Chrome|Microsoft\u200b? Edge|Mozilla Firefox|Firefox|Brave|Opera|Vivaldi|Arc)$/i;
+function cleanTitle(t) { return String(t || '').replace(BROWSER_SUFFIX, ''); }
 function hue(str) { let x = 0; for (const c of str) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; }
 function initial(name) { return (name || '?').replace(/[^\p{L}\p{N}]/gu, '').charAt(0).toUpperCase() || '?'; }
 function fmtUptime(ms) {
@@ -462,12 +506,12 @@ let view = null;           // 'desk' | 'setup'
 function renderBar() {
   const live = S.session === 'streaming';
   const busy = ['starting', 'swapping', 'stopping', 'waiting'].includes(S.session);
-  $('lamp').className = 'lamp' + (live ? ' live' : busy ? ' busy' : '');
-  $('lamp-text').textContent = live ? 'Live' : S.session === 'waiting' ? 'Waiting for app'
+  $('lamp').className = 'lamp' + (live && S.muted ? ' muted' : live ? ' live' : busy ? ' busy' : '');
+  $('lamp-text').textContent = live ? (S.muted ? 'Muted' : 'On air') : S.session === 'waiting' ? 'Waiting for app'
     : busy ? (S.session === 'stopping' ? 'Stopping' : 'Connecting') : 'Off air';
 
   const b = S.bot, sub = $('bot-sub');
-  $('bot-name').textContent = b.tag ? b.tag.replace(/#0$/, '') : 'App Audio → Discord';
+  $('bot-name').textContent = b.tag ? b.tag.replace(/#0$/, '') : 'App Audio Bot';
   sub.className = '';
   if (b.phase === 'online') sub.textContent = 'Bot online';
   else if (b.phase === 'connecting') sub.textContent = 'Logging in to Discord…';
@@ -479,24 +523,31 @@ function renderBar() {
 // ── Desk ────────────────────────────────────────────────────────────────────
 function buildDesk() {
   const main = $('main');
+  const ceil = dbToPct(-1) + '%';
   main.replaceChildren(h('div', { class: 'desk', id: 'desk' },
-    h('section', { class: 'endpoint', id: 'src', 'aria-label': 'Audio source' }),
-    h('div', { class: 'signal' },
-      h('div', { class: 'wire' }),
-      h('div', { class: 'meter', 'aria-label': 'Output level' },
-        h('div', { class: 'meter-row' }, h('b', {}, 'L'), h('div', { class: 'track' }, h('div', { class: 'fill', id: 'fill-l' }), h('div', { class: 'hold', id: 'hold-l' }))),
-        h('div', { class: 'meter-row' }, h('b', {}, 'R'), h('div', { class: 'track' }, h('div', { class: 'fill', id: 'fill-r' }), h('div', { class: 'hold', id: 'hold-r' }))),
-        h('div', { class: 'scale' }, h('i'), h('div', {},
-          ...[-48, -36, -24, -12, -6, 0].map(db => h('span', { style: `left:${dbToPct(db)}%` }, db)))),
-        h('div', { class: 'scale-unit' }, 'dB'),
-      ),
-      h('div', { class: 'volume' },
-        h('label', { for: 'vol' }, 'Stream volume', h('output', { id: 'vol-out' }, '100%')),
-        h('input', { type: 'range', id: 'vol', min: 0, max: 200, step: 1, value: 100, 'aria-describedby': 'vol-marks' }),
-        h('div', { class: 'marks', id: 'vol-marks' }, h('span', {}, 'Mute'), h('span', {}, 'Original'), h('span', {}, 'Double')),
-      ),
+    h('div', { class: 'route' },
+      h('section', { class: 'endpoint', id: 'src', 'aria-label': 'Audio source' }),
+      h('div', { class: 'cable', 'aria-hidden': 'true' }, h('div', { class: 'jack', html: ICON.plug })),
+      h('section', { class: 'endpoint', id: 'chan', 'aria-label': 'Voice channel' })),
+    h('section', { class: 'strip', 'aria-label': 'Sound' },
+      h('div', { class: 'meter', 'aria-label': 'Output level', style: `--ceil:${ceil}` },
+        h('b', {}, 'L'), h('div', { class: 'track' }, h('div', { class: 'fill', id: 'fill-l' }), h('div', { class: 'hold', id: 'hold-l' }), h('div', { class: 'ceil' }), h('div', { class: 'gr', id: 'gr-l' })),
+        h('b', {}, 'R'), h('div', { class: 'track' }, h('div', { class: 'fill', id: 'fill-r' }), h('div', { class: 'hold', id: 'hold-r' }), h('div', { class: 'ceil' }), h('div', { class: 'gr', id: 'gr-r' })),
+        h('div', { class: 'scale' },
+          ...[-48, -36, -24, -18, -12, -6].map(db => h('span', { style: `left:${dbToPct(db)}%` }, db)),
+          h('span', { class: 'end', style: 'left:100%' }, '0 dB'))),
+      h('div', { class: 'controls' },
+        h('button', { class: 'mute', id: 'mute', type: 'button', 'aria-pressed': 'false', onclick: () => api('/mute', {}).then(r => { S.muted = r.muted; renderBar(); renderDesk(); }).catch(e => toast(e.message, true)) },
+          h('span', { id: 'mute-ico', html: ICON.mic }), h('span', { id: 'mute-text' }, 'Mute'), h('span', { class: 'kbd', id: 'mute-key', hidden: true })),
+        h('div', { class: 'volume' },
+          h('label', { for: 'vol' }, 'Stream volume', h('output', { id: 'vol-out' }, '100%')),
+          h('input', { type: 'range', id: 'vol', min: 0, max: 200, step: 1, value: 100, 'aria-describedby': 'vol-marks' }),
+          h('div', { class: 'marks', id: 'vol-marks' }, h('span', {}, '0%'), h('span', {}, 'Original'), h('span', {}, '200%'))),
+        h('div', { class: 'dyn' },
+          dynSwitch('limiter', 'Prevent clipping', 'Turns loud peaks down instead of letting them distort (ceiling −1 dB).', 'lim-ro'),
+          dynSwitch('autoLevel', 'Auto-level', 'Slowly evens out quiet and loud apps toward a steady volume.', 'lvl-ro'),
+          dynSwitch('quietLocally', 'Silent on this PC', 'While streaming, the app is turned down on your speakers so you don’t hear it twice. Discord still gets full volume.'))),
     ),
-    h('section', { class: 'endpoint', id: 'chan', 'aria-label': 'Voice channel' }),
     h('div', { class: 'golive', id: 'golive' }),
     h('div', { class: 'health', id: 'health' }),
   ));
@@ -510,6 +561,30 @@ function buildDesk() {
   });
   vol.addEventListener('dblclick', () => { vol.value = 100; vol.dispatchEvent(new Event('input')); });
   view = 'desk';
+  loadPrefs();
+}
+
+// Labelled on/off switch bound to a /api/prefs boolean.
+function dynSwitch(key, label, tip, roId) {
+  const btn = h('button', { type: 'button', role: 'switch', 'aria-checked': 'false', id: 'sw-' + key, 'aria-label': label, title: tip,
+    onclick: async () => {
+      const on = btn.getAttribute('aria-checked') !== 'true';
+      btn.setAttribute('aria-checked', String(on));
+      try { prefs = await api('/prefs', { [key]: on }); } catch (e) { btn.setAttribute('aria-checked', String(!on)); toast(e.message, true); }
+    } });
+  return h('label', { class: 'switch', title: tip }, btn, h('span', {}, label), roId && h('span', { class: 'ro', id: roId }));
+}
+
+let prefs = null;
+async function loadPrefs() {
+  try { prefs = await api('/prefs'); } catch { return; }
+  syncPrefsUi();
+}
+function syncPrefsUi() {
+  if (!prefs) return;
+  for (const k of ['limiter', 'autoLevel', 'quietLocally']) $('sw-' + k)?.setAttribute('aria-checked', String(!!prefs[k]));
+  const key = $('mute-key');
+  if (key) { key.hidden = !prefs.hotkey || prefs.hotkeyOk === false; key.textContent = prefs.hotkey || ''; }
 }
 
 function setVolUi(v) {
@@ -522,7 +597,15 @@ let lastSrcKey = '', lastChanKey = '', lastGoKey = '';
 function renderDesk() {
   const live = S.session === 'streaming';
   const inChannel = !!S.channel;
-  $('desk').classList.toggle('live', live);
+  $('desk').classList.toggle('live', live && !S.muted);
+  $('desk').classList.toggle('muted', live && !!S.muted);
+  const mute = $('mute');
+  mute.setAttribute('aria-pressed', String(!!S.muted));
+  $('mute-text').textContent = S.muted ? 'Unmute' : 'Mute';
+  $('mute-ico').innerHTML = S.muted ? ICON.muted : ICON.mic;
+  if (S.audio && prefs && (S.audio.limiter !== prefs.limiter || S.audio.autoLevel !== prefs.autoLevel)) {
+    Object.assign(prefs, S.audio); syncPrefsUi();
+  }
 
   // volume (don't fight the user's drag)
   const vol = $('vol');
@@ -542,7 +625,7 @@ function renderDesk() {
       h('h2', {}, 'Source'),
       src
         ? h('div', { class: 'who' }, appIcon(exe, src.name),
-            h('div', {}, h('p', { class: 'title', title: src.name || '' }, src.name || exe),
+            h('div', {}, h('p', { class: 'title', title: src.name || '' }, cleanTitle(src.name) || exe),
               h('div', { class: 'sub' }, src.pid ? `${exe ? exe + '.exe, ' : ''}process ${src.pid}` : 'Not running right now')))
         : h('p', { class: 'empty' }, 'Choose the app whose sound you want to stream: a music player, a game or a browser.'),
       silentNote && h('div', { class: 'note' }, silentNote),
@@ -564,7 +647,7 @@ function renderDesk() {
       h('h2', {}, inChannel ? 'Streaming to' : 'Voice channel'),
       ch
         ? h('div', { class: 'who' },
-            h('div', { class: 'changlyph appicon', html: ICON.speaker }),
+            h('div', { class: 'appicon', html: ICON.speaker, style: 'color:var(--muted)' }),
             h('div', {}, h('p', { class: 'title' }, ch.name), h('div', { class: 'sub' }, ch.guildName)))
         : h('p', { class: 'empty' }, online ? 'Choose a voice channel to stream into.' : 'Available once the bot is online.'),
       ch && h('div', { class: 'listeners' },
@@ -591,7 +674,7 @@ function renderDesk() {
     } else {
       const why = !online ? 'The bot is not online.' : !src?.pid ? 'Choose an app first.' : !ch ? 'Choose a channel first.' : null;
       fill(go, 
-        h('button', { class: 'btn primary', type: 'button', disabled: busy || !!why,
+        h('button', { class: 'btn onair', type: 'button', disabled: busy || !!why,
           onclick: e => run(e.currentTarget, () => api('/join', { channelId: (chosenChannel || S.defaultChannel)?.id })) },
           busy ? 'Connecting…' : 'Go live'),
         why && h('span', { class: 'hint' }, why));
@@ -613,12 +696,16 @@ const DB_FLOOR = -48;
 function dbToPct(db) { return Math.max(0, Math.min(100, (db - DB_FLOOR) / -DB_FLOOR * 100)); }
 function ampToPct(a) { return a <= 0 ? 0 : dbToPct(20 * Math.log10(a)); }
 
-const meter = { l: 0, r: 0, tl: 0, tr: 0, hl: 0, hr: 0, hlAt: 0, hrAt: 0 };
-function onLevels(m) { meter.tl = ampToPct(m.l); meter.tr = ampToPct(m.r); }
+const meter = { l: 0, r: 0, tl: 0, tr: 0, hl: 0, hr: 0, hlAt: 0, hrAt: 0, gr: 0, tgr: 0, lim: 0, lvl: 0 };
+function onLevels(m) {
+  meter.tl = ampToPct(m.l); meter.tr = ampToPct(m.r);
+  meter.tgr = Math.min(24, -(m.limitDb || 0));       // dB of limiting, 0..24
+  meter.lim = m.limitDb || 0; meter.lvl = m.levelDb || 0;
+}
 function animateMeter(now) {
   requestAnimationFrame(animateMeter);
   if (view !== 'desk' || !$('fill-l')) return;
-  if (S?.session !== 'streaming') { meter.tl = meter.tr = 0; }
+  if (S?.session !== 'streaming' || S?.muted) { meter.tl = meter.tr = meter.tgr = 0; }
   for (const ch of ['l', 'r']) {
     const target = meter['t' + ch];
     // fast attack, slower release
@@ -630,6 +717,14 @@ function animateMeter(now) {
     hold.style.left = `calc(${meter['h' + ch]}% - 2px)`;
     hold.style.opacity = meter['h' + ch] > 1 ? .85 : 0;
   }
+  // gain reduction: same dB scale as the meter, hanging left from the ceiling
+  meter.gr = meter.tgr > meter.gr ? meter.tgr : Math.max(meter.tgr, meter.gr - 0.25);
+  const w = (meter.gr / -DB_FLOOR * 100) + '%';
+  $('gr-l').style.width = w; $('gr-r').style.width = w;
+  const live = S?.session === 'streaming' && !S?.muted;
+  const lim = $('lim-ro'), lvl = $('lvl-ro');
+  if (lim) lim.textContent = live && prefs?.limiter && meter.gr > 0.3 ? `−${meter.gr.toFixed(1)} dB` : '';
+  if (lvl) lvl.textContent = live && prefs?.autoLevel ? `${meter.lvl >= 0 ? '+' : '−'}${Math.abs(meter.lvl).toFixed(1)} dB` : '';
 }
 requestAnimationFrame(animateMeter);
 
@@ -821,13 +916,13 @@ async function openSettings() {
   anyAdmin.addEventListener('change', syncIds); onlyIds.addEventListener('change', syncIds); syncIds();
 
   const inviteBox = h('p', {});
-  const autostartBox = h('input', { type: 'checkbox', disabled: true, onchange: async e => {
+  const autostartBox = h('button', { type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-label': 'Start when I sign in to Windows', disabled: true, onclick: async e => {
     const box = e.currentTarget;
-    const r = await run(box, () => api('/autostart', { enabled: box.checked }));
-    if (r) { box.checked = r.enabled; toast(r.enabled ? 'The bot will start when you sign in.' : 'The bot will no longer start at sign-in.'); }
-    else box.checked = !box.checked;
+    const want = box.getAttribute('aria-checked') !== 'true';
+    const r = await run(box, () => api('/autostart', { enabled: want }));
+    if (r) { box.setAttribute('aria-checked', String(r.enabled)); toast(r.enabled ? 'The bot will start when you sign in.' : 'The bot will no longer start at sign-in.'); }
   } });
-  api('/autostart').then(r => { autostartBox.checked = r.enabled; autostartBox.disabled = false; }).catch(() => {});
+  api('/autostart').then(r => { autostartBox.setAttribute('aria-checked', String(r.enabled)); autostartBox.disabled = false; }).catch(() => {});
 
   async function loadGuilds(selectId) {
     try {
@@ -869,10 +964,63 @@ async function openSettings() {
     if (onlyIds.checked && !body.ownerIds.length) return toast('Add at least one user ID, or allow all administrators.', true);
     const r = await run(e.currentTarget, () => api('/settings', body));
     if (r) { chosenChannel = null; lastChanKey = ''; close(); refresh(); }
-  } }, 'Save changes');
+  } }, 'Save Discord settings');
+
+  // ── App preferences (saved as soon as they change) ──
+  let p = prefs;
+  try { p = prefs = await api('/prefs'); } catch { /* keep last known */ }
+  const prefSwitch = (key, label) => {
+    const btn = h('button', { type: 'button', role: 'switch', 'aria-checked': String(!!p?.[key]), 'aria-label': label,
+      onclick: async () => {
+        const on = btn.getAttribute('aria-checked') !== 'true';
+        btn.setAttribute('aria-checked', String(on));
+        try { prefs = await api('/prefs', { [key]: on }); syncPrefsUi(); }
+        catch (e) { btn.setAttribute('aria-checked', String(!on)); toast(e.message, true); }
+      } });
+    return h('label', { class: 'switch' }, btn, h('span', {}, label));
+  };
+
+  const keyMsg = h('p', {});
+  const showKeyMsg = () => {
+    if (!prefs?.hotkey) { keyMsg.className = ''; keyMsg.textContent = 'No hotkey. Click the box and press a combination to set one.'; }
+    else if (prefs.hotkeyOk === false) { keyMsg.className = 'err-line'; keyMsg.textContent = `Windows refused ${prefs.hotkey}: another app is using it.`; }
+    else { keyMsg.className = ''; keyMsg.textContent = 'Works in any app, even when this window is closed. Click the box to change it; Backspace removes it.'; }
+  };
+  showKeyMsg();
+  const keyBox = h('input', { class: 'input keycap', readonly: true, value: p?.hotkey || 'None', 'aria-label': 'Mute hotkey' });
+  keyBox.addEventListener('focus', () => { keyBox.classList.add('listening'); keyBox.value = 'Press keys…'; });
+  keyBox.addEventListener('blur', () => { keyBox.classList.remove('listening'); keyBox.value = prefs?.hotkey || 'None'; });
+  keyBox.addEventListener('keydown', async e => {
+    e.preventDefault();
+    if (e.key === 'Escape' || e.key === 'Tab') { keyBox.blur(); return; }
+    let combo;
+    if (e.key === 'Backspace' || e.key === 'Delete') combo = '';
+    else {
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return; // wait for the main key
+      const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^F\d{1,2}$/.test(e.key) ? e.key : null;
+      if (!key) return toast('Use a letter, a number or F1–F24 with Ctrl, Alt or Win.', true);
+      combo = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win', key].filter(Boolean).join('+');
+    }
+    try { prefs = await api('/prefs', { hotkey: combo }); toast(combo ? `Mute hotkey set to ${prefs.hotkey}.` : 'Mute hotkey removed.'); }
+    catch (err) { toast(err.message, true); try { prefs = await api('/prefs'); } catch {} }
+    keyBox.blur(); showKeyMsg(); syncPrefsUi();
+  });
 
   const close = openSheet('Settings', {
     body: [
+      h('h3', { class: 'section-h' }, 'This app'),
+      h('div', { class: 'field' },
+        h('div', { class: 'lbl' }, 'Mute hotkey'),
+        keyMsg,
+        keyBox),
+      h('div', { class: 'field' },
+        prefSwitch('minimizeToTray', 'Minimise to the notification area'),
+        h('p', {}, 'Minimising this window hides it from the taskbar. Click the tray icon to bring it back.'),
+        prefSwitch('nowPlaying', 'Show what’s playing on the bot’s Discord profile'),
+        h('p', {}, 'Shows “Listening to” plus the app’s window title, such as the current song in a browser tab.'),
+        h('label', { class: 'switch' }, autostartBox, h('span', {}, 'Start when I sign in to Windows')),
+        h('p', {}, 'It starts quietly in the notification area.')),
+      h('h3', { class: 'section-h' }, 'Discord'),
       h('div', { class: 'field' },
         h('label', { for: 'set-guild' }, 'Default server'),
         guildSel),
@@ -891,10 +1039,6 @@ async function openSettings() {
         tokenMsg,
         h('p', { style: 'margin-top:6px' }, 'Replace it if you reset the token in the ', h('a', { href: 'https://discord.com/developers/applications', target: '_blank', rel: 'noopener' }, 'Discord Developer Portal'), '. Saving a new token restarts the bot.'),
         h('div', { class: 'inline' }, tokenIn, checkBtn)),
-      h('div', { class: 'field' },
-        h('div', { class: 'lbl' }, 'Startup'),
-        h('label', { class: 'radio' }, autostartBox, h('span', {}, 'Start the bot when I sign in to Windows')),
-        h('p', {}, 'It starts quietly in the notification area. Click its icon to open this window.')),
       h('div', { class: 'field' },
         h('div', { class: 'lbl' }, 'Slash commands'),
         h('p', {}, 'They update automatically when the bot starts. If one is still missing in Discord, register them again.'),

@@ -1,7 +1,0 @@
-<linker>
-  <assembly fullname="AudioCapture">
-    <type fullname="AudioCapture.Program" preserve="all"/>
-    <type fullname="AudioCapture.ProcessLoopback" preserve="all"/>
-    <type fullname="AudioCapture.ComInterop" preserve="all"/>
-  </assembly>
-</linker>

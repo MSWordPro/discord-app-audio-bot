@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PassThrough } = require('stream');
-const { createLiveBuffer, setGain, readLevels, BYTES_PER_MS } = require('../src/audio/pipeline');
+const { createLiveBuffer, setGain, setDynamics, readLevels, mixer, BYTES_PER_MS } = require('../src/audio/pipeline');
 
 const FRAME = 4;
 
@@ -22,7 +22,7 @@ function drain(readable) {
   return Buffer.concat(chunks);
 }
 
-test.beforeEach(() => { setGain(100); readLevels(); });
+test.beforeEach(() => { setGain(100); setDynamics({ limiter: true, autoLevel: false }); mixer.dynamics.reset(); readLevels(); });
 
 test('holds audio until the 60 ms pre-buffer has filled', () => {
   const src = new PassThrough();
@@ -68,7 +68,8 @@ test('caps buffered audio at 400 ms by dropping the oldest', () => {
   for (let i = 0; i < out.length; i += FRAME) assert.equal(out.readInt16LE(i), 2);
 });
 
-test('applies gain and clamps instead of wrapping', () => {
+test('applies gain and clamps instead of wrapping (limiter off)', () => {
+  setDynamics({ limiter: false });
   const src = new PassThrough();
   const { stream } = createLiveBuffer(src);
   stream.read(0);
@@ -97,7 +98,7 @@ test('level meter reports per-channel peaks and resets on read', () => {
   const lv = readLevels();
   assert.equal(lv.l, 0.5);
   assert.equal(lv.r, 0.25);
-  assert.deepEqual(readLevels(), { l: 0, r: 0 }, 'reset after read');
+  assert.deepEqual(readLevels(), { l: 0, r: 0, limitDb: 0, levelDb: 0 }, 'reset after read');
 });
 
 test('volume is clamped to 0–200 %', () => {

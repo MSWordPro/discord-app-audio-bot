@@ -2,10 +2,9 @@
 
 const { spawn } = require('child_process');
 const EventEmitter = require('events');
-const path = require('path');
 
 // Path to the native helper executable
-const HELPER = path.join(__dirname, '../../native/bin/AudioCapture.exe');
+const { HELPER } = require('../paths');
 
 /**
  * Run the helper with "list-processes" and return parsed JSON.
@@ -120,7 +119,7 @@ class CaptureSession extends EventEmitter {
   /**
    * Start capturing audio from a process ID.
    */
-  start(pid, excludeTree = false) {
+  start(pid, excludeTree = false, extraArgs = []) {
     if (this._active) {
       throw new Error('A capture session is already active. Call stop() first.');
     }
@@ -131,6 +130,7 @@ class CaptureSession extends EventEmitter {
     const args = ['capture', '--pid', String(pid)];
     if (excludeTree) args.push('--exclude-tree');
     if (process.env.DEBUG_AUDIO) args.push('--verbose');
+    args.push(...extraArgs);
 
     const child = spawn(HELPER, args, {
       windowsHide: true,
