@@ -16,6 +16,8 @@
     <!-- No app.config: the exe runs on whatever 4.x CLR is installed (4.8+). -->
     <GenerateSupportedRuntime>true</GenerateSupportedRuntime>
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <!-- Explorer icon, and the tray loads it at its exact small-icon size. -->
+    <ApplicationIcon>..\..\assets\icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

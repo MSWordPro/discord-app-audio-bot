@@ -10,6 +10,7 @@ const { session, chooseCandidate } = require('../core/session');
 const { getToken, loadConfig, configExists } = require('../config/config');
 const { deployCommands, commandsHash } = require('../config/discord-api');
 const { listProcesses }       = require('../audio/capture');
+const { follower }            = require('./follow');
 
 let client = null;
 let starting = null;
@@ -60,7 +61,8 @@ async function start() {
     client = c;
     bot.phase = 'online';
     bot.tag = c.user.tag;
-    resolveSavedSource().catch(() => {});
+    follower().attach(c);
+    resolveSavedSource().catch(() => {}).then(() => follower().sync());
     syncCommands(token).catch(err => console.warn('[bot] Could not update slash commands:', err.message));
     return c;
   })();
@@ -73,6 +75,7 @@ async function start() {
 }
 
 async function stop() {
+  follower().detach();
   await session.destroy();
   if (client) {
     try { client.destroy(); } catch (_) {}

@@ -1,6 +1,6 @@
 {
   "name": "discord-app-audio-bot",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Discord bot that streams per-application audio to voice channels using Windows WASAPI process loopback",
   "author": "MSWordPro",
   "repository": {
@@ -13,7 +13,8 @@
     "setup": "node src/index.js --setup",
     "deploy-commands": "node src/bot/deploy-commands.js",
     "test": "node --test",
-    "build:exe": "node scripts/build-exe.js"
+    "build:exe": "node scripts/build-exe.js",
+    "build:icon": "node scripts/make-icon.js"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -45,6 +46,7 @@
   "license": "MIT",
   "devDependencies": {
     "esbuild": "^0.28.2",
-    "postject": "^1.0.0-alpha.6"
+    "postject": "^1.0.0-alpha.6",
+    "resedit": "^3.1.1"
   }
 }

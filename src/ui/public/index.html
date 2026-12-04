@@ -1006,6 +1006,23 @@ async function openSettings() {
     keyBox.blur(); showKeyMsg(); syncPrefsUi();
   });
 
+  // ── Follow-me: whoever is picked, the bot goes live in their voice channel ──
+  const followSel = h('select', { class: 'input', id: 'set-follow', onchange: async () => {
+    try { prefs = await api('/prefs', { followUserId: followSel.value || null });
+      toast(followSel.value ? `Following ${prefs.followName || 'them'} into voice.` : 'Stopped following.'); }
+    catch (e) { toast(e.message, true); }
+  } });
+  (async () => {
+    let people = [];
+    try { people = await api('/follow/people'); } catch { /* bot offline: just show the saved choice */ }
+    const opts = [h('option', { value: '' }, 'Nobody')];
+    if (p?.followUserId && !people.some(x => x.id === p.followUserId))
+      opts.push(h('option', { value: p.followUserId }, `${p.followName || 'Saved person'} (not in voice now)`));
+    for (const x of people) opts.push(h('option', { value: x.id }, `${x.name} · in ${x.where}`));
+    fill(followSel, ...opts);
+    followSel.value = p?.followUserId || '';
+  })();
+
   const close = openSheet('Settings', {
     body: [
       h('h3', { class: 'section-h' }, 'This app'),
@@ -1028,6 +1045,12 @@ async function openSettings() {
         h('label', { for: 'set-chan' }, 'Default voice channel'),
         h('p', {}, 'Used by Go live and by /join when the person using it is not in a voice channel.'),
         chanSel),
+      h('div', { class: 'field' },
+        h('label', { for: 'set-follow' }, 'Follow someone into voice'),
+        h('p', {}, 'The bot goes live in whatever voice channel this person joins, moves with them and leaves when they do. People in voice right now are listed. You can also use /follow in Discord.'),
+        followSel,
+        prefSwitch('autoLeave', 'Leave when everyone else has left'),
+        h('p', {}, 'One minute after the last listener leaves the channel, the bot stops streaming and leaves.')),
       h('div', { class: 'field' },
         h('div', { class: 'lbl' }, 'Who can control the bot from Discord'),
         h('label', { class: 'radio' }, anyAdmin, h('span', {}, 'Anyone with Administrator permission in the server')),

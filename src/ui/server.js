@@ -151,6 +151,7 @@ function startUiServer({ onShutdown } = {}) {
   app.post('/api/mute',   handle(req => ({ muted: actions.setMuted(typeof req.body?.muted === 'boolean' ? req.body.muted : undefined) })));
   app.get('/api/prefs',   handle(() => prefs.getPrefs()));
   app.post('/api/prefs',  handle(req => prefs.savePrefs(req.body ?? {})));
+  app.get('/api/follow/people', handle(() => require('../bot/follow').follower().peopleInVoice()));
   // A second launch asks the running bot to bring its window back.
   app.post('/api/window/show', handle(() => ({ shown: tray.showWindow() })));
 

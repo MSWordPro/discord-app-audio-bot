@@ -16,6 +16,7 @@ const {
 const { fetchAppInfo, fetchVoiceChannels, deployCommands, inviteUrl } = require('../config/discord-api');
 const { listProcesses, pickWindow } = require('../audio/capture');
 const { rememberPaths } = require('./icons');
+const { follower } = require('../bot/follow');
 
 const SNOWFLAKE = /^\d{15,22}$/;
 
@@ -128,6 +129,7 @@ async function setSource(pid, name, title) {
   const displayName = title || name;
   const { swapped } = await session.setTarget(pid, displayName, { exe: name || null });
   if (name) updateConfig({ targetProcessName: name }); // remembered for next launch
+  if (!swapped) follower().sync().catch(() => {});      // follow-me: go to them now
   return swapped ? `Now streaming ${displayName}.` : `Source set to ${displayName}.`;
 }
 

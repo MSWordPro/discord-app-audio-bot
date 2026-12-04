@@ -145,7 +145,7 @@ const shims = {
   execFileSync(process.execPath, ['--experimental-sea-config', 'sea-config.json'], { cwd: WORK, stdio: 'inherit' });
 
   fs.rmSync(OUT, { force: true });
-  fs.copyFileSync(process.execPath, OUT);
+  await brandedNodeExe(OUT);
   const { inject } = require('postject');
   await inject(OUT, 'NODE_SEA_BLOB', fs.readFileSync(path.join(WORK, 'sea-prep.blob')), { sentinelFuse: FUSE });
 
@@ -164,3 +164,49 @@ const shims = {
   fs.rmSync(WORK, { recursive: true, force: true });
   console.log(`built ${path.relative(ROOT, OUT)} (${mb(fs.statSync(OUT).size)}; the Node runtime alone is ${mb(fs.statSync(process.execPath).size)})`);
 })().catch(e => { console.error(e); process.exit(1); });
+
+// Copy node.exe to `out` with the app's icon and version info (shown in
+// Explorer, Task Manager and file Properties) in place of Node's. Runs before
+// postject, which then adds the app blob as one more resource.
+//
+// postject (LIEF) then prints "Relocation corrupted: BlockSize is out of bound":
+// resedit shrinks .rsrc (Node's big icons go) and moves .reloc up, a layout
+// LIEF misreads. It is harmless: the relocation table stays byte-identical to
+// node.exe's (checked: all 526 blocks in range) and the exe loads under ASLR.
+async function brandedNodeExe(out) {
+  const ResEdit = await import('resedit');
+  const ico = path.join(ROOT, 'assets', 'icon.ico');
+  if (!fs.existsSync(ico)) execFileSync(process.execPath, [path.join(__dirname, 'make-icon.js')], { stdio: 'inherit' });
+
+  const exe = ResEdit.NtExecutable.from(fs.readFileSync(process.execPath), { ignoreCert: true });
+  const res = ResEdit.NtExecutableResource.from(exe);
+
+  const icons = ResEdit.Data.IconFile.from(fs.readFileSync(ico)).icons.map(i => i.data);
+  const groups = ResEdit.Resource.IconGroupEntry.fromEntries(res.entries);
+  if (!groups.length) throw new Error('node.exe has no icon to replace');
+  for (const g of groups) ResEdit.Resource.IconGroupEntry.replaceIconsForResource(res.entries, g.id, g.lang, icons);
+
+  const pkg = require(path.join(ROOT, 'package.json'));
+  const [maj, min, pat] = pkg.version.split('.').map(Number);
+  const vi = ResEdit.Resource.VersionInfo.fromEntries(res.entries)[0];
+  const strings = {
+    ProductName: 'Discord App Audio Bot',
+    FileDescription: 'Discord App Audio Bot',
+    CompanyName: pkg.author || '',
+    LegalCopyright: `MIT License. Includes Node.js ${process.version} (MIT).`,
+    OriginalFilename: path.basename(out),
+    InternalName: 'DiscordAppAudioBot',
+    FileVersion: pkg.version,
+    ProductVersion: pkg.version,
+  };
+  for (const lang of vi.getAllLanguagesForStringValues()) {
+    for (const k of Object.keys(vi.getStringValues(lang))) vi.removeStringValue(lang, k);
+    vi.setStringValues(lang, strings);
+  }
+  vi.setFileVersion(maj, min, pat, 0);
+  vi.setProductVersion(maj, min, pat, 0);
+  vi.outputToResourceEntries(res.entries);
+
+  res.outputResource(exe);
+  fs.writeFileSync(out, Buffer.from(exe.generate()));
+}

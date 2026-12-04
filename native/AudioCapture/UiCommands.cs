@@ -275,34 +275,52 @@ namespace AudioCapture
             Send(_hotkey ? "hotkey ok" : "hotkey fail");
         }
 
-        // Small level-meter glyph matching the app window's favicon; a red dot
-        // in the corner while live.
+        // The app mark at the tray's small-icon size (16/20/24 px with display
+        // scaling), taken from the icon embedded in this exe (assets/icon.ico,
+        // pixel-tuned per size), with a red dot in the corner while live.
         static IntPtr MakeIcon(bool live)
         {
-            const int S = 32;
+            int S = Math.Max(16, GetSystemMetrics(SM_CXSMICON));
             using var bmp = new Bitmap(S, S, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(Color.Transparent);
-                using (var bg = new SolidBrush(Color.FromArgb(0x14, 0x1A, 0x26)))
-                    FillRounded(g, bg, 0, 0, S, S, 8);
 
-                var green = Color.FromArgb(0x46, 0xD3, 0x9A);
-                var amber = Color.FromArgb(0xF2, 0xB2, 0x3E);
-                (int x, int h, Color c)[] bars = { (6, 9, green), (12, 14, green), (18, 11, amber), (24, 6, green) };
-                foreach (var (x, h, c) in bars)
-                    using (var b = new SolidBrush(c)) FillRounded(g, b, x, 24 - h, 3, h, 1.5f);
+                // The SDK embeds <ApplicationIcon> as icon group 32512.
+                IntPtr app = LoadImageW(GetModuleHandleW(null), (IntPtr)32512, IMAGE_ICON, S, S, 0);
+                if (app != IntPtr.Zero)
+                {
+                    using (var ic = Icon.FromHandle(app))
+                    using (var art = ic.ToBitmap())
+                        g.DrawImage(art, 0, 0, S, S);
+                    DestroyIcon(app);
+                }
+                else DrawMark(g, S);
 
                 if (live)
-                    using (var red = new SolidBrush(Color.FromArgb(0xF0, 0x58, 0x4A)))
-                    using (var ring = new Pen(Color.FromArgb(0x14, 0x1A, 0x26), 2))
-                    {
-                        g.FillEllipse(red, 19, 1, 12, 12);
-                        g.DrawEllipse(ring, 19, 1, 12, 12);
-                    }
+                {
+                    float d = S * 0.44f, x = S - d - 0.5f, y = 0.5f;
+                    using var red = new SolidBrush(Color.FromArgb(0xFF, 0x4F, 0x40));
+                    using var ring = new Pen(Color.FromArgb(0x22, 0x25, 0x2C), Math.Max(1f, S / 16f));
+                    g.FillEllipse(red, x, y, d, d);
+                    g.DrawEllipse(ring, x, y, d, d);
+                }
             }
             return bmp.GetHicon(); // lives for the process lifetime
+        }
+
+        // Fallback when the exe has no embedded icon (e.g. a debug build).
+        static void DrawMark(Graphics g, int S)
+        {
+            float k = S / 32f;
+            using (var bg = new SolidBrush(Color.FromArgb(0x2E, 0x33, 0x3C)))
+                FillRounded(g, bg, 0, 0, S, S, 8 * k);
+            var green = Color.FromArgb(0x4F, 0xE0, 0xA0);
+            (float x, float top, Color c)[] bars = {
+                (7, 14, green), (12.5f, 9, green), (18, 12, Color.FromArgb(0xFF, 0xB5, 0x47)), (23.5f, 17, Color.FromArgb(0xA5, 0x92, 0xFF)) };
+            foreach (var (x, top, c) in bars)
+                using (var b = new SolidBrush(c)) FillRounded(g, b, x * k, top * k, 3 * k, (23 - top) * k, 1.5f * k);
         }
 
         static void FillRounded(Graphics g, Brush b, float x, float y, float w, float h, float r)
@@ -385,6 +403,11 @@ namespace AudioCapture
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string? name);
+        [DllImport("user32.dll")] static extern IntPtr LoadImageW(IntPtr inst, IntPtr name, uint type, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        const uint IMAGE_ICON = 1;
+        const int SM_CXSMICON = 49;
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIconW(uint message, ref NOTIFYICONDATAW data);
     }
 }

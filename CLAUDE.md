@@ -61,11 +61,19 @@ src/
                         the mixer and the helper applies ×10000 gain in float (lossless).
                         Original level kept in config.localDuck, repaired at startup.
   bot/presence.js       "Listening to" from helper window-title, polled 10 s, sent on change
+  bot/follow.js         follow-me (config.followUserId, /follow or Settings) + leave-when-empty
+                        (config.autoLeave, 60 s). Reacts only to voiceStateUpdate transitions,
+                        so a manual Stop sticks until the person moves; sync() catches up after
+                        startup / source pick (idle only) or /follow (move: true). Pure
+                        followAction() + createFollower() with injectable timers for tests.
   ui/prefs.js           limiter/autoLevel/hotkey/minimizeToTray/nowPlaying/quietLocally
                         (GET/POST /api/prefs, applied live)
   ui/hotkey.js          "Ctrl+Alt+M" ↔ RegisterHotKey mods/vk (registered in the tray helper)
   paths.js              ROOT = DAAB_ROOT (unpacked exe) or the source tree
-scripts/build-exe.js    esbuild bundle (native addons shimmed to native/node/*.node) +
+scripts/make-icon.js    renders assets/icon.ico (16–256, pixel-snapped) — committed; the helper
+                        embeds it (ApplicationIcon, group 32512) and the tray loads it from there
+scripts/build-exe.js    resedit: icon + version info onto a node.exe copy, then
+                        esbuild bundle (native addons shimmed to native/node/*.node) +
                         brotli archive → Node SEA via postject, GUI subsystem patch
 ```
 
@@ -87,6 +95,7 @@ scripts/build-exe.js    esbuild bundle (native addons shimmed to native/node/*.n
 ## Gotchas
 
 - **Never mute the source in the Windows mixer** to stop the host hearing it twice: process loopback captures after the mixer mute, so the stream goes silent. That's why "Silent on this PC" ducks to −80 dB and compensates. Windows persists per-app mixer levels, so a duck must always be restored.
+- `npm run build:exe` prints postject's "Relocation corrupted: BlockSize is out of bound" — harmless (resedit's .rsrc/.reloc layout confuses LIEF; reloc table verified identical to node.exe's). Not an error.
 - Minimise-to-tray finds the window by exact title: `WINDOW_TITLE` in ui/prefs.js must equal `<title>` in public/index.html.
 - The exe contains no personal data; scan `dist/` and the unpacked app (`%LOCALAPPDATA%\DiscordAppAudioBot\app\<hash>`) before publishing a release.
 - **PID changes when the target app restarts** — handled while streaming (the session waits and re-attaches). When not streaming, pick the app again.

@@ -10,6 +10,7 @@ const presence = require('../bot/presence');
 const { parseHotkey, DEFAULT_HOTKEY } = require('./hotkey');
 const localQuiet = require('../audio/local-quiet');
 const { state } = require('../bot/client');
+const { follower } = require('../bot/follow');
 const { configExists, loadConfig, updateConfig } = require('../config/config');
 
 // Must equal <title> in public/index.html: the tray helper finds the app
@@ -31,11 +32,14 @@ function current() {
     minimizeToTray: c.minimizeToTray !== false,
     nowPlaying: c.nowPlaying !== false,
     quietLocally: c.quietLocally !== false,
+    autoLeave: c.autoLeave !== false,
+    followUserId: typeof c.followUserId === 'string' && c.followUserId ? c.followUserId : null,
   };
 }
 
 function getPrefs() {
-  return { ...current(), hotkeyOk };
+  const p = current();
+  return { ...p, hotkeyOk, followName: p.followUserId ? follower().nameOf(p.followUserId) : null };
 }
 
 async function applyHotkey(text) {
@@ -61,7 +65,7 @@ async function initPrefs(deps) {
 async function savePrefs(body = {}) {
   const patch = {};
   const audio = {};
-  for (const k of ['limiter', 'autoLevel', 'minimizeToTray', 'nowPlaying', 'quietLocally']) {
+  for (const k of ['limiter', 'autoLevel', 'minimizeToTray', 'nowPlaying', 'quietLocally', 'autoLeave']) {
     if (body[k] === undefined) continue;
     if (typeof body[k] !== 'boolean') throw new Error(`${k} must be true or false.`);
     if (k === 'limiter' || k === 'autoLevel') audio[k] = body[k]; else patch[k] = body[k];
@@ -71,11 +75,18 @@ async function savePrefs(body = {}) {
     patch.hotkey = hk ? hk.text : '';
   }
 
+  if (body.followUserId !== undefined) {
+    const id = body.followUserId == null ? '' : String(body.followUserId).trim();
+    if (id && !/^\d{15,22}$/.test(id)) throw new Error('That is not a Discord user ID.');
+    patch.followUserId = id || null;
+  }
+
   if (Object.keys(audio).length) volume.setAudioOptions(audio);
   if (Object.keys(patch).length) updateConfig(patch);
 
   if (patch.minimizeToTray !== undefined)
     tray.configureWindow({ title: WINDOW_TITLE, minimizeToTray: patch.minimizeToTray });
+  if (patch.followUserId) await follower().sync({ move: true }).catch(() => {});
   if (patch.nowPlaying !== undefined) presence.setNowPlaying(patch.nowPlaying, presenceDeps);
   if (patch.quietLocally !== undefined && patch.quietLocally !== localQuiet.isEnabled()) {
     localQuiet.setEnabled(patch.quietLocally);

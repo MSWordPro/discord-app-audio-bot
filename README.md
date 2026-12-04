@@ -1,3 +1,5 @@
+<img src="assets/icon-256.png" width="88" alt="" align="right">
+
 # Discord App Audio Bot
 
 Streams audio from **one specific running application** (Spotify, a game, a browser tab) into a Discord voice channel, through your own bot. It uses the Windows WASAPI process-loopback API, so you don't need a virtual audio cable and nothing else on your PC leaks into the stream.
@@ -5,6 +7,7 @@ Streams audio from **one specific running application** (Spotify, a game, a brow
 - **Pick any app** from a list with icons, or click its window. If the app restarts, the bot picks it back up.
 - **No clipping:** a built-in limiter keeps loud peaks under −1 dBFS. Optional **auto-level** evens out quiet and loud sources.
 - **Silent on this PC:** the app goes quiet on your speakers while it streams, so you don't hear it twice. You don't have to switch output devices.
+- **Follow me:** `/follow` and the bot goes live in whatever voice channel you join, moves with you and leaves when you do. It can also leave on its own once everyone else has gone.
 - **Global mute hotkey** (Ctrl+Alt+M by default) that works from any app, even while a game has focus.
 - **"Listening to …"** on the bot's Discord profile, taken from the app's window title (for example the song playing in a browser tab).
 - **Lives in the notification area:** minimising can hide the window to the tray, and it can start quietly at sign-in.
@@ -61,7 +64,18 @@ No privileged gateway intents are needed; leave *Server Members* and *Message Co
 - **Prevent clipping:** the limiter (on by default). **Auto-level:** slowly steers the loudness toward a steady level (−18 dBFS RMS, ±12 dB), ignoring silence. Both readouts show what they are doing right now.
 - **Silent on this PC:** see below.
 - **Go live / Stop streaming**, plus time on air, buffer depth and how much audio was skipped to stay live.
-- **Settings:** mute hotkey (click the box and press a combination; Backspace removes it), minimise to the notification area, the "Listening to" status, start at sign-in, default server and channel, who may use slash commands, replace the token, re-register commands.
+- **Settings:** mute hotkey (click the box and press a combination; Backspace removes it), minimise to the notification area, the "Listening to" status, start at sign-in, default server and channel, who to follow into voice and whether to leave an empty channel, who may use slash commands, replace the token, re-register commands.
+
+### Follow me
+
+Run `/follow` in Discord (or pick someone who's in voice under Settings → *Follow someone into voice*). From then on:
+
+- When that person joins a voice channel, the bot goes live there. When they switch channels, it moves with them.
+- When they leave voice, the bot leaves too, 15 seconds later, so a quick reconnect doesn't drop the stream.
+- If you press *Stop streaming* while they're still in voice, the bot stays out until they change channel again.
+- An app to stream has to be picked first. `/follow mode:off` stops following.
+
+**Leave when everyone else has left** (on by default, also without follow): one minute after the last listener leaves the bot's channel, it stops and leaves. If someone comes back within that minute, it stays.
 - **Activity:** the bot's log, at the bottom.
 - **Tray icon:** closing the window leaves the bot running (a red dot shows when it's live). Click the icon to reopen; right-click for *Mute stream* and *Quit bot*. Starting the bot again while it runs just brings its window back.
 
@@ -80,6 +94,7 @@ Turn it off if you want to hear the app yourself while streaming.
 | `/source <app>` | Pick the app to stream. Start typing for suggestions (apps playing sound first, marked 🔊). Omit the argument to click a window on the host. |
 | `/join [channel]` | Join a voice channel and start streaming. Omit the channel to use the default. |
 | `/leave` | Stop streaming and leave the channel. |
+| `/follow [mode]` | Make the bot follow you into voice channels (`mode:off` stops). See [Follow me](#follow-me). |
 | `/volume [percent]` | Show or set the stream volume (0–200, same as the slider). |
 | `/status` | Show the current state (channel, source, player). |
 
@@ -108,7 +123,7 @@ The window's server binds to `127.0.0.1` only and requires a per-launch access k
 npm test
 ```
 
-Node's built-in test runner, no extra dependencies: the live buffer (pre-buffer, frame alignment, drop-oldest cap), gain, limiter and auto-level, meter, preferences and the session's wait-and-re-attach logic.
+Node's built-in test runner, no extra dependencies: the live buffer (pre-buffer, frame alignment, drop-oldest cap), gain, limiter and auto-level, meter, preferences, follow-me and leave-when-empty, and the session's wait-and-re-attach logic.
 
 ---
 
@@ -144,7 +159,8 @@ src/
     runtime.js        client lifecycle (start after setup, restart on token change)
     events.js         ready + interactionCreate wiring, command authorization
     presence.js       "Listening to …" from the source's window title
-    commands/         join  leave  source  status  volume (thin adapters over core/session)
+    follow.js         follow-me and leave-when-empty (voiceStateUpdate)
+    commands/         follow  join  leave  source  status  volume (thin adapters)
   audio/
     capture.js        the AudioCapture.exe child process
     pipeline.js       PCM → bounded live buffer (dynamics + meter on drain) → AudioResource
@@ -157,7 +173,7 @@ src/
   wizard/             terminal setup wizard
 
 native/AudioCapture/  C# helper for .NET Framework 4.8 (see BUILD.md)
-scripts/              build-exe.js + sea-main.js: the single-file exe
+scripts/              build-exe.js + sea-main.js: the single-file exe; make-icon.js: assets/icon.ico
 ```
 
 **Audio path:** WASAPI process loopback (float → s16le, 48 kHz stereo) → stdout pipe → Node `Readable` → live buffer (60 ms pre-fill, 400 ms drop-oldest cap; auto-level → volume → limiter → meter on drain) → `@discordjs/voice` raw stream → Opus 128 kbps → Discord.

@@ -50,6 +50,7 @@ Expected: a base64 string such as `AQAAANCMnd8BFdERjHoAwE/Cl...`. Secrets travel
 
 ### Notes
 
+- The helper embeds `assets/icon.ico` (`<ApplicationIcon>`); the tray loads it from there at the exact small-icon size and paints the red "live" dot on top.
 - COM interop is declared by hand in `ComInterop.cs`. On .NET Framework the `ActivateAudioInterfaceAsync` completion handler **must** implement `IAgileObject`, or activation fails with `0x8000000E`.
 - JSON is written by the small `Json.cs` helper (no System.Text.Json on .NET Framework).
 - Don't add WinForms or WPF: icon drawing uses `System.Drawing` and the tray is plain Win32 (`Shell_NotifyIcon`) in `UiCommands.cs`.
@@ -69,7 +70,14 @@ How it's made (`scripts/build-exe.js`, `scripts/sea-main.js`):
 
 1. **esbuild** bundles `src/index.js` and its dependencies into one minified file. Native addons (`@discordjs/opus`, `sodium-native`, `@snazzah/davey`) are shimmed to load their `.node` files from the unpacked app folder; optional dependencies that aren't installed stay external.
 2. The bundle, the window's `index.html`, the helper, the three `.node` addons and the license files are packed into one brotli archive (~1.5 MB).
-3. The archive is embedded into a copy of `node.exe` as a **Node single executable application** (postject), and the exe is patched to the Windows GUI subsystem so it shows no console.
+3. A copy of `node.exe` gets the app's icon and version info (`resedit`), so Explorer and Task Manager show "Discord App Audio Bot" instead of Node.js.
+4. The archive is embedded into it as a **Node single executable application** (postject), and the exe is patched to the Windows GUI subsystem so it shows no console.
+
+postject prints `Relocation corrupted: BlockSize is out of bound`. It's harmless: resedit shrinks the resource section and moves `.reloc` up, a layout postject's PE parser misreads; the relocation table itself is byte-identical to `node.exe`'s.
+
+### The icon
+
+`assets/icon.ico` is generated, not drawn by hand: `npm run build:icon` (`scripts/make-icon.js`) renders the app mark at 16–256 px from geometry, with the bars snapped to whole pixels and square-ended at 24 px and below so the small sizes stay sharp. It also writes `assets/icon-256.png` for the README. Both files are committed; re-run the script after changing the mark.
 
 At launch it unpacks once per build to `%LOCALAPPDATA%\DiscordAppAudioBot\app\<hash>`, relaunches itself detached and logs to `%LOCALAPPDATA%\DiscordAppAudioBot\bot.log`. `--no-window` starts it in the tray only.
 

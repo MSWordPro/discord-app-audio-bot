@@ -32,7 +32,7 @@ function registerEvents(client) {
     console.log(`Serving ${c.guilds.cache.size} guild(s).`);
     if (ownerIds.length > 0)
       console.log(`Commands restricted to ${ownerIds.length} allowlisted user(s).`);
-    console.log('Ready. Use /join, /leave, /source, /volume, /status in Discord.');
+    console.log('Ready. Use /join, /leave, /source, /follow, /volume, /status in Discord.');
   });
 
   client.on('interactionCreate', async interaction => {
