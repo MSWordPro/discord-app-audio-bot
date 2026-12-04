@@ -64,7 +64,13 @@ No privileged gateway intents are needed; leave *Server Members* and *Message Co
 - **Prevent clipping:** the limiter (on by default). **Auto-level:** slowly steers the loudness toward a steady level (−18 dBFS RMS, ±12 dB), ignoring silence. Both readouts show what they are doing right now.
 - **Silent on this PC:** see below.
 - **Go live / Stop streaming**, plus time on air, buffer depth and how much audio was skipped to stay live.
-- **Settings:** mute hotkey (click the box and press a combination; Backspace removes it), minimise to the notification area, the "Listening to" status, start at sign-in, default server and channel, who to follow into voice and whether to leave an empty channel, who may use slash commands, replace the token, re-register commands.
+- **Settings:** stream bitrate (see below), mute hotkey (click the box and press a combination; Backspace removes it), minimise to the notification area, the "Listening to" status, start at sign-in, default server and channel, who to follow into voice and whether to leave an empty channel, who may use slash commands, replace the token, re-register commands.
+
+### Stream bitrate
+
+The app's audio is usually already compressed (Spotify, YouTube) and gets compressed again into Opus for Discord, so a higher bitrate for that second step keeps more detail. Settings → *Stream bitrate* goes from 128 kbps (the default) up to 510 kbps, Opus' maximum. It applies to a running stream immediately, so you can flip between settings during one song and listen. The **kbps sent** figure under the stream shows what the encoder actually produces; it dips below the setting on quiet passages, which is normal.
+
+Whether Discord passes rates above your channel's bitrate setting through to listeners unchanged isn't documented. Compare by ear, and keep the lowest setting where you can't hear a difference.
 
 ### Follow me
 
@@ -176,7 +182,7 @@ native/AudioCapture/  C# helper for .NET Framework 4.8 (see BUILD.md)
 scripts/              build-exe.js + sea-main.js: the single-file exe; make-icon.js: assets/icon.ico
 ```
 
-**Audio path:** WASAPI process loopback (float → s16le, 48 kHz stereo) → stdout pipe → Node `Readable` → live buffer (60 ms pre-fill, 400 ms drop-oldest cap; auto-level → volume → limiter → meter on drain) → `@discordjs/voice` raw stream → Opus 128 kbps → Discord.
+**Audio path:** WASAPI process loopback (float → s16le, 48 kHz stereo) → stdout pipe → Node `Readable` → live buffer (60 ms pre-fill, 400 ms drop-oldest cap; auto-level → volume → limiter → meter on drain) → `@discordjs/voice` raw stream → Opus (128–510 kbps, music mode) → Discord.
 
 ---
 

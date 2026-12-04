@@ -5,7 +5,7 @@
 // and the loudness switches persist (debounced) to config. Mute does not
 // persist: a restarted bot is never silently muted.
 
-const { mixer, setGain, setDynamics } = require('./pipeline');
+const { mixer, setGain, setDynamics, setOpusBitrate, getOpusBitrate, BITRATES } = require('./pipeline');
 const { configExists, loadConfig, updateConfig } = require('../config/config');
 
 let saveTimer = null;
@@ -48,6 +48,16 @@ function setAudioOptions(opts = {}) {
 
 function getAudioOptions() { return setDynamics({}); }
 
+/** Stream bitrate in kbps (one of BITRATES); applies to a live stream at once. */
+function setBitrate(kbps) {
+  const k = setOpusBitrate(kbps);
+  save({ bitrateKbps: k });
+  console.log(`[audio] Stream bitrate set to ${k} kbps.`);
+  return k;
+}
+
+function getBitrate() { return getOpusBitrate(); }
+
 function initVolumeFromConfig() {
   let cfg = {};
   try { if (configExists()) cfg = loadConfig(); } catch (_) {}
@@ -56,6 +66,7 @@ function initVolumeFromConfig() {
     limiter: cfg.limiter !== false,      // on unless turned off
     autoLevel: cfg.autoLevel === true,   // off unless turned on
   });
+  if (BITRATES.includes(cfg.bitrateKbps)) setOpusBitrate(cfg.bitrateKbps);
 }
 
-module.exports = { setVolume, getVolume, setMuted, isMuted, setAudioOptions, getAudioOptions, initVolumeFromConfig };
+module.exports = { setVolume, getVolume, setMuted, isMuted, setAudioOptions, getAudioOptions, setBitrate, getBitrate, BITRATES, initVolumeFromConfig };

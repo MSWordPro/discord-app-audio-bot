@@ -26,9 +26,65 @@ const MAX_BUFFER_MS    = 400;
 const MAX_BUFFER_BYTES = BYTES_PER_MS * MAX_BUFFER_MS;
 
 // Opus bitrate. libopus' automatic default for 48 kHz stereo / 20 ms frames
-// is ~99 kbps; music benefits from the extra headroom. 128 kbps is also
-// prism-media's ceiling (it clamps setBitrate to 16–128 kbps).
-const OPUS_BITRATE = 128_000;
+// is ~99 kbps. prism-media's setBitrate clamps to 128 kbps, so the encoder is
+// tuned directly through applyEncoderCTL: any of BITRATES (Opus tops out at
+// 510), plus the "music" signal hint. Changeable live.
+const OPUS_BITRATE = 128_000;            // default
+const BITRATES = [128, 192, 256, 320, 384, 510];   // kbps offered in Settings
+const CTL_SET_BITRATE = 4002;
+const CTL_SET_SIGNAL = 4024;
+const OPUS_SIGNAL_MUSIC = 3002;
+
+const opus = {
+  bitrate: OPUS_BITRATE,
+  live: null,                            // the current stream's prism encoder
+  sent: [],                              // [ms, bytes] per encoded packet, last ~2 s
+};
+
+// Point a prism opus.Encoder at the chosen bitrate and the music hint.
+function tuneEncoder(enc) {
+  const native = enc?.encoder;
+  if (typeof native?.applyEncoderCTL !== 'function') return false;
+  native.applyEncoderCTL(CTL_SET_BITRATE, opus.bitrate);
+  native.applyEncoderCTL(CTL_SET_SIGNAL, OPUS_SIGNAL_MUSIC);
+  return true;
+}
+
+/** Set the stream bitrate in kbps (one of BITRATES). Applies live. */
+function setOpusBitrate(kbps) {
+  const k = Number(kbps);
+  if (!BITRATES.includes(k)) throw new Error(`Bitrate must be one of ${BITRATES.join(', ')} kbps.`);
+  opus.bitrate = k * 1000;
+  if (opus.live) tuneEncoder(opus.live);
+  opus.sent = [];                        // the meter shows the new setting, not a blend
+  return k;
+}
+
+function getOpusBitrate() { return opus.bitrate / 1000; }
+
+// Count what the encoder actually produces (wraps push: adding a 'data'
+// listener would switch the stream to flowing mode and steal the packets).
+function meterEncoder(enc) {
+  const push = enc.push;
+  enc.push = function (chunk, ...rest) {
+    if (chunk) {
+      const now = Date.now();
+      opus.sent.push([now, chunk.length]);
+      while (opus.sent.length && now - opus.sent[0][0] > 2000) opus.sent.shift();
+    }
+    return push.call(this, chunk, ...rest);
+  };
+}
+
+/** Measured encoder output over the last ~2 s in kbps, or null when idle. */
+function readSentKbps() {
+  const s = opus.sent;
+  if (s.length < 10 || Date.now() - s[s.length - 1][0] > 500) return null;
+  // Each packet is exactly 20 ms of audio: divide by audio time, not wall
+  // time, so bursts (catching up after a stall) don't inflate the figure.
+  const bytes = s.reduce((a, [, b]) => a + b, 0);
+  return Math.round((bytes * 8) / (s.length * 20)); // bits per ms = kbps
+}
 
 // Live source adapter: consumes the capture pipe in flowing mode (so the C#
 // helper is never blocked on a full pipe) and exposes a Readable for the
@@ -213,7 +269,16 @@ function createPcmResource(pcmStream) {
     inlineVolume: false,
     silencePaddingFrames: 10,
   });
-  try { resource.encoder?.setBitrate(OPUS_BITRATE); } catch (_) { /* keep encoder default */ }
+  const enc = resource.encoder;
+  if (enc) {
+    try {
+      if (!tuneEncoder(enc)) enc.setBitrate(opus.bitrate); // non-native fallback (≤128)
+    } catch (_) { /* keep encoder default */ }
+    meterEncoder(enc);
+    opus.live = enc;
+    opus.sent = [];
+    enc.once('close', () => { if (opus.live === enc) opus.live = null; });
+  }
   return { resource, stats };
 }
 
@@ -268,4 +333,4 @@ function attachCaptureToConnection(connection, pcmStream) {
   return { player, subscription, stats };
 }
 
-module.exports = { BYTES_PER_MS, OPUS_BITRATE, createLiveBuffer, mixer, setGain, setDynamics, readLevels, createPcmResource, waitForReady, attachCaptureToConnection };
+module.exports = { BYTES_PER_MS, OPUS_BITRATE, BITRATES, setOpusBitrate, getOpusBitrate, readSentKbps, tuneEncoder, createLiveBuffer, mixer, setGain, setDynamics, readLevels, createPcmResource, waitForReady, attachCaptureToConnection };

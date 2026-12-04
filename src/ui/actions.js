@@ -8,7 +8,7 @@ const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const { state }   = require('../bot/client');
 const { session } = require('../core/session');
 const runtime     = require('../bot/runtime');
-const { mixer } = require('../audio/pipeline');
+const { mixer, readSentKbps } = require('../audio/pipeline');
 const volume = require('../audio/volume');
 const {
   configExists, loadConfig, updateConfig, saveToken, getToken, hasUsableToken,
@@ -60,7 +60,7 @@ function getStatus() {
       : null,
     channel,
     defaultChannel,
-    health:    session.getHealth(),
+    health:    session.getHealth() && { ...session.getHealth(), sentKbps: readSentKbps() },
     waiting:   session.getWaiting(),
     silentMs:  state.player && mixer.lastAudioAt ? Date.now() - mixer.lastAudioAt : null,
     volume:    volume.getVolume(),

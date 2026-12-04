@@ -39,7 +39,8 @@ function current() {
 
 function getPrefs() {
   const p = current();
-  return { ...p, hotkeyOk, followName: p.followUserId ? follower().nameOf(p.followUserId) : null };
+  return { ...p, hotkeyOk, followName: p.followUserId ? follower().nameOf(p.followUserId) : null,
+           bitrate: volume.getBitrate(), bitrates: volume.BITRATES };
 }
 
 async function applyHotkey(text) {
@@ -80,6 +81,8 @@ async function savePrefs(body = {}) {
     if (id && !/^\d{15,22}$/.test(id)) throw new Error('That is not a Discord user ID.');
     patch.followUserId = id || null;
   }
+
+  if (body.bitrate !== undefined) volume.setBitrate(body.bitrate); // throws on a bad value
 
   if (Object.keys(audio).length) volume.setAudioOptions(audio);
   if (Object.keys(patch).length) updateConfig(patch);

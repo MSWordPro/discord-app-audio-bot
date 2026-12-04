@@ -687,7 +687,9 @@ function renderDesk() {
     fill(hl, 
       h('span', {}, h('b', {}, fmtUptime(S.health.uptimeMs)), 'on air'),
       h('span', {}, h('b', {}, S.health.bufferedMs + ' ms'), 'buffered'),
-      h('span', {}, h('b', {}, (S.health.droppedMs / 1000).toFixed(1) + ' s'), 'skipped to stay live'));
+      h('span', {}, h('b', {}, (S.health.droppedMs / 1000).toFixed(1) + ' s'), 'skipped to stay live'),
+      S.health.sentKbps != null && h('span', { title: `Set to ${prefs?.bitrate ?? '?'} kbps in Settings. Quiet passages need fewer bits, so it dips below that.` },
+        h('b', {}, S.health.sentKbps + ' kbps'), 'sent'));
   } else fill(hl, );
 }
 
@@ -1023,8 +1025,21 @@ async function openSettings() {
     followSel.value = p?.followUserId || '';
   })();
 
+  // ── Stream quality: Opus bitrate, applied live ──
+  const rateSel = h('select', { class: 'input', id: 'set-bitrate', onchange: async () => {
+    try { prefs = await api('/prefs', { bitrate: Number(rateSel.value) }); toast(`Stream bitrate set to ${prefs.bitrate} kbps.`); }
+    catch (e) { toast(e.message, true); rateSel.value = String(prefs?.bitrate ?? 128); }
+  } }, (p?.bitrates ?? [128]).map(k => h('option', { value: String(k) },
+    k === 128 ? '128 kbps (standard)' : k === 510 ? '510 kbps (Opus maximum)' : `${k} kbps`)));
+  rateSel.value = String(p?.bitrate ?? 128);
+
   const close = openSheet('Settings', {
     body: [
+      h('h3', { class: 'section-h' }, 'Sound'),
+      h('div', { class: 'field' },
+        h('label', { for: 'set-bitrate' }, 'Stream bitrate'),
+        h('p', {}, 'Higher keeps more detail when Discord re-encodes the app’s audio. Changes apply to a live stream at once, so you can compare by ear. Check “kbps sent” under the stream to see what actually goes out.'),
+        rateSel),
       h('h3', { class: 'section-h' }, 'This app'),
       h('div', { class: 'field' },
         h('div', { class: 'lbl' }, 'Mute hotkey'),
