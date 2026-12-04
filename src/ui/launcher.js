@@ -18,13 +18,26 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
 }
 
-/** Returns the running instance's UI url, or null. */
-function findRunningInstance() {
+/**
+ * Returns the running instance's UI url, or null. The PID check alone is not
+ * enough (a hard-killed bot leaves its lock behind and Windows reuses PIDs),
+ * so the instance must also answer on its API with the recorded key.
+ */
+async function findRunningInstance() {
+  let lock;
+  try { lock = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')); } catch { return null; }
+  if (!lock.pid || lock.pid === process.pid || !lock.url || !pidAlive(lock.pid)) return null;
   try {
-    const lock = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
-    if (lock.pid && lock.pid !== process.pid && pidAlive(lock.pid) && lock.url) return lock.url;
-  } catch (_) {}
-  return null;
+    const u = new URL(lock.url);
+    const key = u.searchParams.get('key');
+    const res = await fetch(`${u.origin}/api/status`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(1500),
+    });
+    return res.ok ? lock.url : null;
+  } catch {
+    return null;
+  }
 }
 
 function writeLock(url, port) {

@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/index.js",
     "setup": "node src/index.js --setup",
-    "deploy-commands": "node src/bot/deploy-commands.js"
+    "deploy-commands": "node src/bot/deploy-commands.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -15,16 +16,15 @@
     "@discordjs/voice": "^0.19.2",
     "chalk": "4.1.2",
     "discord.js": "^14.26.4",
-    "express": "^4.18.2",
+    "express": "^4.22.3",
     "inquirer": "^8.2.7",
-    "libsodium-wrappers": "^0.7.15",
     "opusscript": "0.0.8",
     "prism-media": "^1.3.5",
     "sodium-native": "^5.1.0",
     "ws": "^8.14.2"
   },
   "optionalDependencies": {
-    "@discordjs/opus": "^0.10.0"
+    "@discordjs/opus": "^0.11.0"
   },
   "keywords": [
     "discord",

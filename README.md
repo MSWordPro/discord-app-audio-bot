@@ -91,6 +91,8 @@ Prefer the terminal? `npm run setup` (or `setup.bat`) still runs the original in
 - **Settings**: default server and channel, who may use the slash commands, replace the bot token, re-register slash commands, invite link.
 - **Activity**: the bot's log, collapsible at the bottom.
 - **Quit bot**: stops streaming and shuts the bot down.
+- **Tray icon**: closing the window leaves the bot running in the notification area (a red dot shows when live). Click it to reopen the window; right-click for *Quit bot*. Settings can start the bot at sign-in, straight into the tray.
+- **If the app you're streaming closes**, the bot stays in the channel and picks the app back up when it reopens (it gives up and leaves after 10 minutes).
 
 Running `start.bat` again while the bot is running just reopens its window. Use `npm start -- --no-window` (or `NO_UI_WINDOW=1`) to run without opening a window; the console prints the URL instead.
 
@@ -100,9 +102,10 @@ Running `start.bat` again while the bot is running just reopens its window. Use 
 
 | Command | Description |
 |---|---|
-| `/source <app>` | Pick the app to stream (name or PID). Re-run this after restarting the target app to pick up its new PID. |
+| `/source <app>` | Pick the app to stream. Start typing for suggestions (apps playing sound first, marked 🔊). Omit the argument to click a window on the host. |
 | `/join [channel]` | Join a voice channel and start streaming. Omit channel to use the default. |
 | `/leave` | Stop streaming and leave the channel. |
+| `/volume [percent]` | Show or set the stream volume (0–200, same as the slider). |
 | `/status` | Show current state (connected channel, source process, player status). |
 
 ### Who can use the commands
@@ -121,6 +124,16 @@ This bot streams audio from apps on the **host machine**, so commands are locked
 ## Security of the app window
 
 The UI server binds to `127.0.0.1` only and requires a per-launch access key, passed in the URL the bot opens (also printed in the console). Host and Origin headers are validated against localhost, so other web pages can't drive it. Set `UI_PORT` to change the port (default 3000). If the port is busy the bot keeps running without the window.
+
+---
+
+## Tests
+
+```
+npm test
+```
+
+Node's built-in test runner, no extra dependencies: the live buffer (pre-buffer, frame alignment, 400 ms drop-oldest cap), gain and meter, and the session's wait-and-re-attach logic.
 
 ---
 
@@ -166,6 +179,7 @@ src/
       join.js  leave.js  source.js  status.js   (thin adapters over core/session)
   audio/
     capture.js      — manages AudioCapture.exe child process
+    volume.js       — stream volume (shared by the window and /volume), persisted
     pipeline.js     — PCM stream → live buffer → Discord AudioResource
   config/
     config.js       — DPAPI token encryption, config CRUD
@@ -174,15 +188,19 @@ src/
   ui/
     server.js       — app-window backend (Express + WebSocket, token-gated, 15 Hz meter feed)
     actions.js      — UI adapters over core/session, runtime and config
-    icons.js        — app icon extraction for the source picker
-    launcher.js     — opens the Edge app window; single-instance lock
+    icons.js        — app icons for the source picker (helper `icons`, PowerShell fallback)
+    launcher.js     — opens the Edge app window; single-instance lock (API-probed)
+    tray.js         — notification-area icon via the helper's `tray` subcommand
+    autostart.js    — start-at-sign-in (HKCU Run → start-hidden.vbs)
     public/index.html — the app window (vanilla JS, no build step)
   wizard/
     wizard.js       — interactive setup wizard
 
 native/
   AudioCapture/     — C# .NET 8 project
-    Program.cs           list-processes | capture | dpapi subcommands
+    Program.cs           list-processes | capture | pick-window | dpapi | icons | tray
+    AudioSessions.cs     which processes are playing (IAudioSessionManager2) + exe paths
+    UiCommands.cs        icon extraction + Win32 tray icon
     ProcessLoopback.cs   WASAPI ActivateAudioInterfaceAsync COM interop
     ComInterop.cs        COM interface declarations + P/Invoke
   bin/

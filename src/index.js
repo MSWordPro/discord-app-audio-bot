@@ -36,26 +36,22 @@ async function startBot() {
 
   // One bot per Windows user: if it is already running, just bring its
   // window back and exit instead of logging the same bot in twice.
-  const running = launcher.findRunningInstance();
+  const running = await launcher.findRunningInstance();
   if (running) {
     console.log('The bot is already running — opening its window.');
     if (!noWindow) launcher.openWindow(running);
     return;
   }
 
-  // libsodium-wrappers loads a WebAssembly module asynchronously.
-  // @discordjs/voice needs it ready before it can encrypt voice UDP packets;
-  // without this await the voice connection handshake silently stalls.
-  const sodium = require('libsodium-wrappers');
-  await sodium.ready;
-
   const runtime     = require('./bot/runtime');
   const { session } = require('./core/session');
+  const { initVolumeFromConfig } = require('./audio/volume');
   const actions     = require('./ui/actions');
+  const tray        = require('./ui/tray');
   const { startUiServer } = require('./ui/server');
   const { hasUsableToken, loadConfig, configExists } = require('./config/config');
 
-  actions.initVolumeFromConfig();
+  initVolumeFromConfig();
 
   // ── Graceful shutdown ────────────────────────────────────────────────────────
   let shuttingDown = false;
@@ -64,6 +60,7 @@ async function startBot() {
     shuttingDown = true;
     console.log(`\n${reason} — shutting down gracefully…`);
     launcher.clearLock();
+    tray.stopTray();
     await runtime.stop();
     process.exit(0);
   }
@@ -77,6 +74,24 @@ async function startBot() {
   if (url) {
     launcher.writeLock(url, Number(new URL(url).port));
     if (!noWindow) launcher.openWindow(url);
+
+    // Tray icon: the way back to the window once it is closed (and the only
+    // visible sign of the bot when it started hidden at sign-in).
+    tray.startTray({
+      onOpen: () => launcher.openWindow(url),
+      onQuit: () => shutdown('Quit from the tray'),
+    });
+    setInterval(() => {
+      const s = actions.getStatus();
+      const live = s.session === 'streaming';
+      const tip = live
+        ? `Live: ${s.source?.name ?? 'app'} → #${s.channel?.name ?? 'voice'}`
+        : s.session === 'waiting' ? `Waiting for ${s.waiting?.exe ?? 'the app'} to reopen`
+        : s.bot.phase === 'setup' ? 'Discord App Audio Bot (click to finish setup)'
+        : s.bot.phase === 'error' ? 'Discord App Audio Bot (needs attention)'
+        : 'Discord App Audio Bot (off air)';
+      tray.updateTray({ tip, live });
+    }, 1000).unref();
   }
 
   const configured = configExists() && hasUsableToken() && (() => {

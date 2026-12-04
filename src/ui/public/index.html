@@ -233,6 +233,8 @@
   .row .s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .tag { font-size: 11.5px; color: var(--muted); flex: none; }
   .row .tag.ok { color: var(--signal); }
+  .row .tag.playing { color: var(--signal); display: inline-flex; align-items: center; gap: 6px; }
+  .row .tag.playing::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
   .row:disabled { cursor: not-allowed; opacity: .5; }
   .sub-rows { margin-left: 46px; border-left: 1px solid var(--line); padding-left: 6px; }
   .empty-state { padding: 30px 12px; color: var(--muted); text-align: center; }
@@ -459,9 +461,10 @@ let view = null;           // 'desk' | 'setup'
 // ── Top bar ─────────────────────────────────────────────────────────────────
 function renderBar() {
   const live = S.session === 'streaming';
-  const busy = ['starting', 'swapping', 'stopping'].includes(S.session);
+  const busy = ['starting', 'swapping', 'stopping', 'waiting'].includes(S.session);
   $('lamp').className = 'lamp' + (live ? ' live' : busy ? ' busy' : '');
-  $('lamp-text').textContent = live ? 'Live' : busy ? (S.session === 'stopping' ? 'Stopping' : 'Connecting') : 'Off air';
+  $('lamp-text').textContent = live ? 'Live' : S.session === 'waiting' ? 'Waiting for app'
+    : busy ? (S.session === 'stopping' ? 'Stopping' : 'Connecting') : 'Off air';
 
   const b = S.bot, sub = $('bot-sub');
   $('bot-name').textContent = b.tag ? b.tag.replace(/#0$/, '') : 'App Audio → Discord';
@@ -529,7 +532,9 @@ function renderDesk() {
   const src = S.source;
   const silentNote = live && S.silentMs != null && S.silentMs > 8000
     ? `No sound from this app for ${Math.round(S.silentMs / 1000)} s.` : null;
-  const srcKey = JSON.stringify([src, silentNote, icons.size]);
+  const waitNote = S.waiting
+    ? `${S.waiting.exe} closed. Streaming resumes when it reopens (waiting ${Math.ceil(S.waiting.remainingMs / 60000)} more min).` : null;
+  const srcKey = JSON.stringify([src, silentNote, waitNote && Math.ceil(S.waiting.remainingMs / 60000), icons.size]);
   if (srcKey !== lastSrcKey) {
     lastSrcKey = srcKey;
     const exe = src?.exe;
@@ -541,7 +546,8 @@ function renderDesk() {
               h('div', { class: 'sub' }, src.pid ? `${exe ? exe + '.exe, ' : ''}process ${src.pid}` : 'Not running right now')))
         : h('p', { class: 'empty' }, 'Choose the app whose sound you want to stream: a music player, a game or a browser.'),
       silentNote && h('div', { class: 'note' }, silentNote),
-      src && !src.pid && h('div', { class: 'note' }, 'Open the app, then choose it again.'),
+      waitNote && h('div', { class: 'note' }, waitNote),
+      src && !src.pid && !waitNote && h('div', { class: 'note' }, 'Open the app, then choose it again.'),
       h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: openSourcePicker }, src ? 'Change app' : 'Choose app')),
     );
     if (exe && !icons.has(exe.toLowerCase())) loadIcons([exe]).then(ok => ok && (lastSrcKey = ''));
@@ -580,7 +586,8 @@ function renderDesk() {
     const go = $('golive');
     if (inChannel) {
       fill(go, h('button', { class: 'btn danger', type: 'button', disabled: busy, onclick: e => run(e.currentTarget, () => api('/leave', {})) }, busy ? 'Working…' : 'Stop streaming'),
-        S.session === 'connected' && h('span', { class: 'hint note' }, 'In the channel but not capturing. Choose the app again to resume.'));
+        S.session === 'connected' && h('span', { class: 'hint note' }, 'In the channel but not capturing. Choose the app again to resume.'),
+        S.session === 'waiting' && h('span', { class: 'hint' }, 'Still in the channel, waiting for the app.'));
     } else {
       const why = !online ? 'The bot is not online.' : !src?.pid ? 'Choose an app first.' : !ch ? 'Choose a channel first.' : null;
       fill(go, 
@@ -693,25 +700,34 @@ async function openSourcePicker({ onPicked } = {}) {
     const match = p => !q || p.name.toLowerCase().includes(q) || p.title.toLowerCase().includes(q);
     const currentPid = S?.source?.pid;
 
+    // An app counts as playing if any of its processes has an active audio
+    // session (browsers play from a background child process).
+    const playingExe = new Set(procs.filter(p => p.audio).map(p => p.name.toLowerCase()));
+    const isPlaying = name => playingExe.has(name.toLowerCase());
+
     const windowed = procs.filter(p => p.title && match(p));
     const byExe = new Map();
     for (const p of windowed) { if (!byExe.has(p.name)) byExe.set(p.name, []); byExe.get(p.name).push(p); }
+    const rank = ([exe, ps]) => (ps.some(p => p.pid === currentPid) ? 2 : 0) + (isPlaying(exe) ? 1 : 0);
     const groups = [...byExe.entries()].sort((a, b) =>
-      (b[1].some(p => p.pid === currentPid) - a[1].some(p => p.pid === currentPid)) || a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
+      (rank(b) - rank(a)) || a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
 
     const row = (p, label, sub, withIcon) => h('button', {
       class: 'row' + (p.pid === currentPid ? ' on' : ''), type: 'button',
       onclick: () => choose(p.pid, p.name, p.title) },
       withIcon && appIcon(p.name, label, true),
       h('div', { class: 'main' }, h('div', { class: 't' }, label), sub && h('div', { class: 's' }, sub)),
-      p.pid === currentPid && h('span', { class: 'tag ok' }, 'Current'));
+      p.pid === currentPid ? h('span', { class: 'tag ok' }, 'Current')
+        : withIcon && isPlaying(p.name) && h('span', { class: 'tag playing' }, 'Playing'));
 
     const out = [];
     if (groups.length) out.push(h('div', { class: 'group-h' }, 'Apps with a window'));
+    if (!q && !playingExe.size && groups.length) out.push(h('div', { class: 's', style: 'padding:0 8px 6px;font-size:12px;color:var(--muted)' }, 'No app is playing sound right now. Start playback first so the bot has audio to capture.'));
     for (const [exe, ps] of groups) {
       if (ps.length === 1) out.push(row(ps[0], ps[0].title, exe + '.exe', true));
       else out.push(
-        h('div', { class: 'row', style: 'cursor:default' }, appIcon(exe, exe, true), h('div', { class: 'main' }, h('div', { class: 't' }, exe + '.exe'), h('div', { class: 's' }, `${ps.length} windows`))),
+        h('div', { class: 'row', style: 'cursor:default' }, appIcon(exe, exe, true), h('div', { class: 'main' }, h('div', { class: 't' }, exe + '.exe'), h('div', { class: 's' }, `${ps.length} windows`)),
+          isPlaying(exe) && h('span', { class: 'tag playing' }, 'Playing')),
         h('div', { class: 'sub-rows' }, ps.map(p => row(p, p.title, `process ${p.pid}`, false))));
     }
 
@@ -805,6 +821,13 @@ async function openSettings() {
   anyAdmin.addEventListener('change', syncIds); onlyIds.addEventListener('change', syncIds); syncIds();
 
   const inviteBox = h('p', {});
+  const autostartBox = h('input', { type: 'checkbox', disabled: true, onchange: async e => {
+    const box = e.currentTarget;
+    const r = await run(box, () => api('/autostart', { enabled: box.checked }));
+    if (r) { box.checked = r.enabled; toast(r.enabled ? 'The bot will start when you sign in.' : 'The bot will no longer start at sign-in.'); }
+    else box.checked = !box.checked;
+  } });
+  api('/autostart').then(r => { autostartBox.checked = r.enabled; autostartBox.disabled = false; }).catch(() => {});
 
   async function loadGuilds(selectId) {
     try {
@@ -869,8 +892,12 @@ async function openSettings() {
         h('p', { style: 'margin-top:6px' }, 'Replace it if you reset the token in the ', h('a', { href: 'https://discord.com/developers/applications', target: '_blank', rel: 'noopener' }, 'Discord Developer Portal'), '. Saving a new token restarts the bot.'),
         h('div', { class: 'inline' }, tokenIn, checkBtn)),
       h('div', { class: 'field' },
+        h('div', { class: 'lbl' }, 'Startup'),
+        h('label', { class: 'radio' }, autostartBox, h('span', {}, 'Start the bot when I sign in to Windows')),
+        h('p', {}, 'It starts quietly in the notification area. Click its icon to open this window.')),
+      h('div', { class: 'field' },
         h('div', { class: 'lbl' }, 'Slash commands'),
-        h('p', {}, 'If /join, /leave, /source or /status are missing in Discord, register them again.'),
+        h('p', {}, 'They update automatically when the bot starts. If one is still missing in Discord, register them again.'),
         h('button', { class: 'btn', type: 'button', onclick: e => run(e.currentTarget, () => api('/commands', {})) }, 'Register slash commands'),
         inviteBox),
     ],
@@ -992,6 +1019,7 @@ function connect() {
   if (stopped) return;
   const ws = new WebSocket(`ws://${location.host}/?key=${encodeURIComponent(KEY)}`);
   ws.onmessage = e => {
+    if (stopped) return; // the window already shows the stopped screen
     const m = JSON.parse(e.data);
     if (m.type === 'status') applyStatus(m);
     else if (m.type === 'levels') onLevels(m);
@@ -999,20 +1027,24 @@ function connect() {
     else if (m.type === 'backlog') { fill($('log'), ); m.entries.forEach(x => addLog(x.level, x.text, x.ts)); }
     else if (m.type === 'shutdown') showClosed();
   };
-  ws.onclose = () => {
+  ws.onclose = async () => {
     if (stopped) return;
+    // A restarted bot has a new key; this window can never reconnect.
+    try {
+      const r = await fetch('/api/status', { headers: { Authorization: 'Bearer ' + KEY } });
+      if (r.status === 401) return showClosed('This window is from an earlier run',
+        'The bot was restarted. Close this window and open it again from the bot’s tray icon.');
+    } catch { /* bot not reachable right now — keep retrying */ }
     $('bot-sub').textContent = 'Lost contact with the bot. Reconnecting…';
     $('bot-sub').className = 'err';
     setTimeout(connect, 2000);
   };
 }
 
-function showClosed() {
+function showClosed(title = 'The bot has stopped', text = 'You can close this window. Start the bot again with start.bat.') {
   stopped = true;
   closeSheet?.();
-  document.body.replaceChildren(h('div', { class: 'closed' }, h('div', {},
-    h('h1', {}, 'The bot has stopped'),
-    h('p', {}, 'You can close this window. Start the bot again with start.bat.'))));
+  document.body.replaceChildren(h('div', { class: 'closed' }, h('div', {}, h('h1', {}, title), h('p', {}, text))));
 }
 
 $('btn-settings').addEventListener('click', openSettings);

@@ -32,7 +32,7 @@ Run these one at a time and check the output matches:
 ```
 native\bin\AudioCapture.exe list-processes
 ```
-Expected: a JSON array of running processes, e.g. `[{"pid":1234,"name":"explorer",...}]`
+Expected: a JSON array of running processes, e.g. `[{"pid":1234,"name":"explorer","title":"","path":null,"audio":false},...]`. `audio` is `true` for processes currently playing sound; `path` is filled for windowed or playing processes.
 
 ```
 echo hello | native\bin\AudioCapture.exe dpapi encrypt
@@ -45,5 +45,7 @@ Expected: a base64 string, e.g. `AQAAANCMnd8BFdERjHoAwE/Cl...` (the payload trav
 
 - The project targets `net8.0-windows` and uses COM interop — it cannot be cross-compiled on macOS/Linux.
 - `AllowUnsafeBlocks` is enabled for the `unsafe` pointer arithmetic in the PCM conversion loop.
-- Trimming is enabled. If you add reflection-heavy code, update `TrimmerRoots.xml`.
+- Trimming is disabled (COM interop and DPAPI are not trim-safe); `TrimmerRoots.xml` only matters if it is ever re-enabled.
+- Icon extraction and the tray glyph use the `System.Drawing.Common` package. Don't switch to WinForms (`UseWindowsForms`): it pulls in the WindowsDesktop runtime and doubled the helper from 35 to 68 MB plus five WPF DLLs. The tray is plain Win32 (`Shell_NotifyIcon`) in `UiCommands.cs`.
+- Subcommands: `list-processes`, `capture`, `pick-window`, `dpapi`, `icons` (exe paths on stdin → base64 PNGs), `tray` (notification-area icon; `open`/`quit` on stdout, `tip <text>`/`live 0|1` on stdin, exits on stdin EOF). An older helper without `icons`/`tray` still works: the bot falls back to PowerShell for icons and runs without a tray icon.
 - For a quicker debug build without trimming or single-file bundling: `dotnet build native\AudioCapture\AudioCapture.csproj -c Debug`

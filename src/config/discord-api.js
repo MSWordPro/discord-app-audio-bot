@@ -66,7 +66,13 @@ function commandBodies() {
 async function deployCommands(token, appId, guildId) {
   const body = commandBodies();
   await rest(token).put(Routes.applicationGuildCommands(appId, guildId), { body });
+  try { require('./config').updateConfig({ commandsHash: commandsHash() }); } catch (_) {}
   return body.length;
 }
 
-module.exports = { fetchAppInfo, fetchVoiceChannels, deployCommands, inviteUrl };
+/** Fingerprint of the current command definitions (to detect changes). */
+function commandsHash() {
+  return require('crypto').createHash('sha256').update(JSON.stringify(commandBodies())).digest('hex').slice(0, 16);
+}
+
+module.exports = { fetchAppInfo, fetchVoiceChannels, deployCommands, commandsHash, inviteUrl };

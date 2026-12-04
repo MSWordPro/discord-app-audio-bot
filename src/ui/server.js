@@ -9,6 +9,7 @@ const { state }  = require('../bot/client');
 const { readLevels } = require('../audio/pipeline');
 const actions    = require('./actions');
 const { getIcons } = require('./icons');
+const autostart  = require('./autostart');
 
 const PORT = Number(process.env.UI_PORT) || 3000;
 
@@ -153,6 +154,8 @@ function startUiServer({ onShutdown } = {}) {
   app.post('/api/setup/channels', handle(req => actions.setupChannels(String(req.body?.guildId ?? ''))));
   app.post('/api/setup/cancel',   handle(() => { actions.cancelPendingToken(); }));
   app.post('/api/settings',       handle(req => actions.saveSettings(req.body ?? {})));
+  app.get('/api/autostart',       handle(() => autostart.getAutostart()));
+  app.post('/api/autostart',      handle(req => autostart.setAutostart(req.body?.enabled === true)));
   app.post('/api/commands',       handle(async () => ({ message: await actions.redeployCommands() })));
 
   app.post('/api/shutdown', (_req, res) => {

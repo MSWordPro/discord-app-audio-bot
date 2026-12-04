@@ -9,14 +9,15 @@ npm install              # install deps (all have prebuilt win-x64 binaries; no 
 npm start                # start the bot + open its app window (first run = setup in the window)
 npm start -- --no-window # same, without opening a window (also NO_UI_WINDOW=1)
 npm run setup            # terminal wizard alternative: token, server, channel, app, capture test
-npm run deploy-commands  # (re)register slash commands
+npm run deploy-commands  # (re)register slash commands (also automatic on start when definitions change)
+npm test                 # node:test suite in test/ (pipeline + session; no Discord needed)
 ```
 
 `start.bat` relaunches itself minimized and runs `npm start`. `install.bat` (double-click, accept admin) checks Windows build, installs Node LTS via winget, runs `npm install`, and verifies the native helper.
 
 ## Native helper
 
-The repo ships **source only** for the helper. `AudioCapture.exe` must be at `native/bin/AudioCapture.exe` — either download from GitHub Releases or build per `BUILD.md` (.NET 8 SDK). Subcommands: `list-processes | capture | dpapi`. `native.zip` is a packaged copy of the native sources.
+The repo ships **source only** for the helper. `AudioCapture.exe` must be at `native/bin/AudioCapture.exe` — either download from GitHub Releases or build per `BUILD.md` (.NET 8 SDK). Subcommands: `list-processes | capture | pick-window | dpapi | icons | tray` (see BUILD.md). `list-processes` reports `path` and `audio` (active audio session, via IAudioSessionManager2 across all render devices). Never add WinForms to the helper — it doubled the binary; the tray is raw Win32. `native.zip` is a packaged copy of the native sources.
 
 ## Architecture
 
@@ -25,14 +26,18 @@ src/
   index.js              entry point: single-instance check → UI server → bot (or setup mode)
   core/session.js       AudioSessionService — SINGLE owner of the streaming session
                         (join/leave/hot-swap/disconnect cleanup, serialized via a
-                        promise queue; commands and web UI are thin adapters)
+                        promise queue; commands and web UI are thin adapters).
+                        Source exit ("Target process exited") → status 'waiting':
+                        stays in the channel, polls for the same exe (targetExe)
+                        and re-attaches; leaves after 10 min. chooseCandidate()
+                        picks among same-named PIDs (audio > windowed > sole).
   bot/
     client.js           discord.js client + shared state (session.js is the only writer)
     runtime.js          client lifecycle: start / stop / restart, phase for the UI,
                         auto-resolves the saved source on login
     events.js           ready + interactionCreate wiring + command authorization
     deploy-commands.js / delete-commands.js / delete-global-commands.js
-    commands/           join.js  leave.js  source.js  status.js
+    commands/           join.js  leave.js  source.js (autocomplete)  status.js  volume.js
   audio/
     capture.js          manages the AudioCapture.exe child process (awaitable stop())
     pipeline.js         PCM stream -> bounded live buffer -> @discordjs/voice AudioResource;
@@ -46,7 +51,9 @@ src/
   ui/                   the app window: server.js (Express + WS, 1 s status, 15 Hz levels),
                         actions.js, icons.js (PowerShell icon extraction, cached),
                         launcher.js (Edge --app window + ui.lock single instance),
+                        tray.js (helper `tray`), autostart.js (HKCU Run → start-hidden.vbs),
                         public/index.html (vanilla JS; setup / desk / settings)
+  audio/volume.js       stream volume shared by the window and /volume (persisted)
 ```
 
 **Audio path:** WASAPI process loopback (s16le, 48kHz, stereo) → stdout pipe → Node `Readable` → bounded live buffer (60ms pre-fill, 400ms drop-oldest cap, gain + meter on drain) → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice. ~100–150ms app-to-ear latency; stalls drop oldest audio instead of adding permanent delay. Set `DEBUG_AUDIO=1` for pipeline diagnostics.
@@ -57,7 +64,7 @@ src/
 
 ## Config & secrets
 
-- Config: `%APPDATA%\DiscordAppAudioBot\config.json` (+ `ui.lock` = running instance's pid/url, removed on exit). Keys: token, applicationId, guildId, defaultVoiceChannelId, targetProcessName (remembered when picked in the UI), volume (0–200), ownerIds.
+- Config: `%APPDATA%\DiscordAppAudioBot\config.json` (+ `ui.lock` = running instance's pid/url, removed on exit; a second launch only trusts it if that instance answers its API). Keys: token, applicationId, guildId, defaultVoiceChannelId, targetProcessName (remembered when picked in the UI), volume (0–200), ownerIds, commandsHash (last registered command definitions).
 - Bot token is encrypted with **Windows DPAPI**, tied to the Windows user account that ran `setup` — switching accounts requires re-running `npm run setup`. The secret travels to the helper over **stdin**, never argv.
 - Discord setup: OAuth2 scopes `bot` + `applications.commands` with **Connect** + **Speak**. No privileged intents.
 - Commands require **Administrator** by default; an optional `ownerIds` array in config.json restricts them to specific user IDs.
@@ -66,7 +73,9 @@ src/
 
 ## Gotchas
 
-- **PID changes when the target app restarts** → "No process with PID X found". Re-run `/source chrome.exe`.
+- **PID changes when the target app restarts** — handled while streaming (the session waits and re-attaches). When not streaming, pick the app again.
+- Audio: native `@discordjs/opus` 0.11 (0.10 had no Node 24 prebuild, so it silently fell back to opusscript), 128 kbps (prism-media's max; libopus' auto default was ~99 kbps). Encryption uses native AES-GCM/sodium-native — libsodium-wrappers was removed.
+- Testing setup mode: `DAAB_CONFIG_DIR=<empty dir> node src/index.js --no-window`. Testing autostart: `DAAB_RUN_VALUE=<test name>` so the real Run entry is never touched.
 - Non-48 kHz mix formats (e.g. 44100 Hz) are resampled automatically by the helper — no Windows sound-settings change needed.
 - `ActivateAudioInterface failed: 0x88890004` = the target process has no active audio session; make it play a sound first.
 - PowerShell execution policy can block npm: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.

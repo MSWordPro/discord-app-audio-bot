@@ -9,6 +9,7 @@ const state = {
   capture:    null,    // CaptureSession | null
   targetPid:  null,    // number | null
   targetName: null,    // string | null — display name
+  targetExe:  null,    // string | null — process name (no .exe), used to re-attach
 };
 
 function createClient() {

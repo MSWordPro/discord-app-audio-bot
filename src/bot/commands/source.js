@@ -3,7 +3,21 @@
 const { SlashCommandBuilder, MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { state } = require('../client');
 const { listProcesses, pickWindow, CaptureSession } = require('../../audio/capture');
-const { session } = require('../../core/session');
+const { session, chooseCandidate } = require('../../core/session');
+
+// Autocomplete fires on every keystroke; reuse one listing for a few seconds.
+let listCache = { at: 0, list: null };
+async function cachedProcesses() {
+  if (listCache.list && Date.now() - listCache.at < 4000) return listCache.list;
+  const list = await listProcesses();
+  listCache = { at: Date.now(), list };
+  return list;
+}
+
+function choiceLabel(p, playing) {
+  const label = `${playing ? '🔊 ' : ''}${p.title || p.name} — ${p.name} (${p.pid})`;
+  return label.length > 100 ? label.slice(0, 99) + '…' : label;
+}
 
 // Quick 3-second probe so a bad selection is reported now rather than at /join.
 // Only used when not currently streaming — a live hot-swap verifies its own start.
@@ -33,9 +47,26 @@ module.exports = {
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addStringOption(opt =>
       opt.setName('app')
-        .setDescription('Process name or PID (e.g. chrome.exe or 1234). Omit to click a window.')
+        .setDescription('Start typing an app name, or a PID. Omit to click a window.')
         .setRequired(false)
+        .setAutocomplete(true)
     ),
+
+  // Suggest apps with a window (playing ones first); value is the PID.
+  async autocomplete(interaction) {
+    const q = interaction.options.getFocused().trim().toLowerCase().replace(/\.exe$/, '');
+    let procs;
+    try { procs = await cachedProcesses(); } catch { return interaction.respond([]); }
+
+    const playing = new Set(procs.filter(p => p.audio).map(p => p.name.toLowerCase()));
+    const choices = procs
+      .filter(p => p.title)
+      .filter(p => !q || p.name.toLowerCase().includes(q) || p.title.toLowerCase().includes(q) || String(p.pid) === q)
+      .sort((a, b) => (playing.has(b.name.toLowerCase()) - playing.has(a.name.toLowerCase())) || a.name.localeCompare(b.name))
+      .slice(0, 25)
+      .map(p => ({ name: choiceLabel(p, playing.has(p.name.toLowerCase())), value: String(p.pid) }));
+    return interaction.respond(choices);
+  },
 
   async execute(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -79,6 +110,12 @@ module.exports = {
             `No running process matching "${input}" found. Make sure the app is open and try again.`
           );
 
+        // Several hits for one program (e.g. chrome): take the one that is
+        // playing / has a window when that is unambiguous.
+        const names = new Set(hits.map(p => p.name.toLowerCase()));
+        const auto = names.size === 1 ? chooseCandidate(hits) : null;
+        if (hits.length > 1 && auto) hits.splice(0, hits.length, auto);
+
         if (hits.length > 1) {
           const windowed = hits.filter(p => p.title);
           const headless = hits.filter(p => !p.title);
@@ -117,6 +154,7 @@ module.exports = {
     const displayName = match.title || match.name;
     try {
       const { swapped } = await session.setTarget(match.pid, displayName, {
+        exe: match.name,
         notify: err => interaction.followUp({
           content: `Audio capture error: ${err.message} — stopped streaming and left the channel.`,
           flags: MessageFlags.Ephemeral,

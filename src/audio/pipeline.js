@@ -24,6 +24,11 @@ const PREBUFFER_BYTES = BYTES_PER_MS * PREBUFFER_MS;
 const MAX_BUFFER_MS    = 400;
 const MAX_BUFFER_BYTES = BYTES_PER_MS * MAX_BUFFER_MS;
 
+// Opus bitrate. libopus' automatic default for 48 kHz stereo / 20 ms frames
+// is ~99 kbps; music benefits from the extra headroom. 128 kbps is also
+// prism-media's ceiling (it clamps setBitrate to 16–128 kbps).
+const OPUS_BITRATE = 128_000;
+
 // Live source adapter: consumes the capture pipe in flowing mode (so the C#
 // helper is never blocked on a full pipe) and exposes a Readable for the
 // Opus encoder. Holds at most MAX_BUFFER_BYTES; drops oldest when exceeded.
@@ -210,6 +215,7 @@ function createPcmResource(pcmStream) {
     inlineVolume: false,
     silencePaddingFrames: 10,
   });
+  try { resource.encoder?.setBitrate(OPUS_BITRATE); } catch (_) { /* keep encoder default */ }
   return { resource, stats };
 }
 
@@ -264,4 +270,4 @@ function attachCaptureToConnection(connection, pcmStream) {
   return { player, subscription, stats };
 }
 
-module.exports = { BYTES_PER_MS, mixer, setGain, readLevels, createPcmResource, waitForReady, attachCaptureToConnection };
+module.exports = { BYTES_PER_MS, OPUS_BITRATE, createLiveBuffer, mixer, setGain, readLevels, createPcmResource, waitForReady, attachCaptureToConnection };

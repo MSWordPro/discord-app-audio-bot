@@ -8,12 +8,14 @@ const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const { state }   = require('../bot/client');
 const { session } = require('../core/session');
 const runtime     = require('../bot/runtime');
-const { mixer, setGain } = require('../audio/pipeline');
+const { mixer } = require('../audio/pipeline');
+const volume = require('../audio/volume');
 const {
   configExists, loadConfig, updateConfig, saveToken, getToken, hasUsableToken,
 } = require('../config/config');
 const { fetchAppInfo, fetchVoiceChannels, deployCommands, inviteUrl } = require('../config/discord-api');
 const { listProcesses, pickWindow } = require('../audio/capture');
+const { rememberPaths } = require('./icons');
 
 const SNOWFLAKE = /^\d{15,22}$/;
 
@@ -58,8 +60,9 @@ function getStatus() {
     channel,
     defaultChannel,
     health:    session.getHealth(),
+    waiting:   session.getWaiting(),
     silentMs:  state.player && mixer.lastAudioAt ? Date.now() - mixer.lastAudioAt : null,
-    volume:    Math.round(mixer.gain * 100),
+    volume:    volume.getVolume(),
   };
 }
 
@@ -121,14 +124,16 @@ async function leaveChannel() {
 async function setSource(pid, name, title) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('Invalid process.');
   const displayName = title || name;
-  const { swapped } = await session.setTarget(pid, displayName);
+  const { swapped } = await session.setTarget(pid, displayName, { exe: name || null });
   if (name) updateConfig({ targetProcessName: name }); // remembered for next launch
   return swapped ? `Now streaming ${displayName}.` : `Source set to ${displayName}.`;
 }
 
 async function processes() {
   const list = await listProcesses();
-  return list.map(p => ({ pid: p.pid, name: p.name, title: p.title || '' }));
+  rememberPaths(list);
+  // Exe paths stay server-side (icons.js maps names → paths).
+  return list.map(p => ({ pid: p.pid, name: p.name, title: p.title || '', audio: !!p.audio }));
 }
 
 // The helper waits for the next left-click anywhere and reports that window.
@@ -139,20 +144,8 @@ async function pickByClick() {
   return picking;
 }
 
-// ── Volume (persisted, debounced) ────────────────────────────────────────────
-
-let volumeTimer = null;
-function setVolume(percent) {
-  const p = setGain(percent);
-  clearTimeout(volumeTimer);
-  volumeTimer = setTimeout(() => { try { updateConfig({ volume: p }); } catch (_) {} }, 500);
-  return p;
-}
-
-function initVolumeFromConfig() {
-  const v = cfgOrEmpty().volume;
-  setGain(typeof v === 'number' ? v : 100);
-}
+// ── Volume (shared with /volume) ─────────────────────────────────────────────
+const { setVolume, initVolumeFromConfig } = volume;
 
 // ── Setup + settings ─────────────────────────────────────────────────────────
 // The token entered during setup stays server-side between steps; the

@@ -37,10 +37,17 @@ function registerEvents(client) {
     console.log(`Serving ${c.guilds.cache.size} guild(s).`);
     if (ownerIds.length > 0)
       console.log(`Commands restricted to ${ownerIds.length} allowlisted user(s).`);
-    console.log('Ready. Use /join, /leave, /source, /status in Discord.');
+    console.log('Ready. Use /join, /leave, /source, /volume, /status in Discord.');
   });
 
   client.on('interactionCreate', async interaction => {
+    if (interaction.isAutocomplete()) {
+      const cmd = commands.get(interaction.commandName);
+      // Suggestions reveal running apps, so they get the same gate as commands.
+      if (!cmd?.autocomplete || !isAuthorized(interaction, ownerIds))
+        return interaction.respond([]).catch(() => {});
+      return cmd.autocomplete(interaction).catch(() => interaction.respond([]).catch(() => {}));
+    }
     if (!interaction.isChatInputCommand()) return;
 
     const cmd = commands.get(interaction.commandName);

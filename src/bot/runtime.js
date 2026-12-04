@@ -6,8 +6,9 @@
 
 const { createClient, state } = require('./client');
 const { registerEvents }      = require('./events');
-const { session }             = require('../core/session');
+const { session, chooseCandidate } = require('../core/session');
 const { getToken, loadConfig, configExists } = require('../config/config');
+const { deployCommands, commandsHash } = require('../config/discord-api');
 const { listProcesses }       = require('../audio/capture');
 
 let client = null;
@@ -60,6 +61,7 @@ async function start() {
     bot.phase = 'online';
     bot.tag = c.user.tag;
     resolveSavedSource().catch(() => {});
+    syncCommands(token).catch(err => console.warn('[bot] Could not update slash commands:', err.message));
     return c;
   })();
 
@@ -84,6 +86,16 @@ async function restart() {
   return start();
 }
 
+// Re-register slash commands when their definitions changed since the last
+// registration (e.g. after an update added /volume), so nobody has to.
+async function syncCommands(token) {
+  const cfg = loadConfig();
+  if (!cfg.applicationId || !cfg.guildId) return;
+  if (cfg.commandsHash === commandsHash()) return;
+  const n = await deployCommands(token, cfg.applicationId, cfg.guildId);
+  console.log(`[bot] Slash commands updated (${n} registered).`);
+}
+
 // Resolve the saved process name to a live PID. Non-fatal: the user can
 // always pick the source again.
 async function resolveSavedSource() {
@@ -96,16 +108,13 @@ async function resolveSavedSource() {
   const name    = cfg.targetProcessName.toLowerCase();
   const matches = procs.filter(p => p.name.toLowerCase() === name);
 
-  if (matches.length === 1) {
-    const match = matches[0];
-    await session.setTarget(match.pid, match.title || match.name);
-    console.log(`Auto-resolved source: ${state.targetName} (PID ${state.targetPid})`);
-  } else if (matches.length > 1) {
-    // Several processes share the name (Chrome has many). Picking the first
-    // usually grabs a GPU/background process, so let the user choose.
-    const windowed = matches.filter(p => p.title);
-    if (windowed.length === 1) {
-      await session.setTarget(windowed[0].pid, windowed[0].title);
+  if (matches.length > 0) {
+    // Several processes can share the name (Chrome has many). chooseCandidate
+    // prefers the one playing audio, then the windowed one, and refuses to
+    // guess among several anonymous background processes.
+    const match = chooseCandidate(matches);
+    if (match) {
+      await session.setTarget(match.pid, match.title || match.name, { exe: match.name });
       console.log(`Auto-resolved source: ${state.targetName} (PID ${state.targetPid})`);
     } else {
       console.warn(`${matches.length} processes named "${cfg.targetProcessName}" are running — pick one in the app window or with /source.`);

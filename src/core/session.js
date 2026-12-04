@@ -11,6 +11,9 @@
 // Status: idle → starting → streaming ⇄ swapping → stopping → idle
 //         'connected' = in a voice channel with no live capture
 //         (a hot-swap failed; /source again recovers, /leave exits).
+//         'waiting'   = the source app exited; still in the channel, polling
+//         for a process with the same exe name and re-attaching when it is
+//         back (gives up and leaves after WAIT_LIMIT_MS).
 
 const {
   joinVoiceChannel,
@@ -18,11 +21,33 @@ const {
   VoiceConnectionStatus,
 } = require('@discordjs/voice');
 const { state } = require('../bot/client');
-const { CaptureSession } = require('../audio/capture');
+const { CaptureSession, listProcesses } = require('../audio/capture');
 const { BYTES_PER_MS, waitForReady, attachCaptureToConnection } = require('../audio/pipeline');
 
+const WAIT_POLL_MS  = 2_000;
+const WAIT_LIMIT_MS = 10 * 60_000;
+
+// Pick the process to re-attach to among same-named candidates. Prefer one
+// that is playing audio, then one with a window (for multi-process apps the
+// windowed one is the root of the tree that loopback captures).
+function chooseCandidate(procs) {
+  if (procs.length === 0) return null;
+  const pool = procs.some(p => p.audio) ? procs.filter(p => p.audio) : procs;
+  return pool.find(p => p.title) ?? (pool.length === 1 ? pool[0] : null);
+}
+
 class AudioSessionService {
-  constructor() {
+  constructor({
+    findProcesses = listProcesses,
+    attach = attachCaptureToConnection,
+    pollMs = WAIT_POLL_MS,
+    waitLimitMs = WAIT_LIMIT_MS,
+  } = {}) {
+    this._findProcesses = findProcesses;
+    this._attach = attach;
+    this._pollMs = pollMs;
+    this._waitLimitMs = waitLimitMs;
+    this._waiter = null;           // { timer, deadline } while status === 'waiting'
     this._queue = Promise.resolve();
     this._status = 'idle';
     this._subscription = null;
@@ -88,7 +113,7 @@ class AudioSessionService {
           throw err;
         }
 
-        const { player, subscription, stats } = attachCaptureToConnection(connection, capture.stream);
+        const { player, subscription, stats } = this._attach(connection, capture.stream);
 
         state.connection = connection;
         state.player = player;
@@ -123,11 +148,14 @@ class AudioSessionService {
    * voice channel, otherwise just remembers the target for the next join.
    * Returns { swapped }.
    */
-  setTarget(pid, name, { notify } = {}) {
+  setTarget(pid, name, { notify, exe } = {}) {
     return this._enqueue(async () => {
       const connection = state.connection;
       const joined = connection != null &&
         connection.state.status !== VoiceConnectionStatus.Destroyed;
+
+      this._stopWaiting();
+      if (exe !== undefined) state.targetExe = exe || null;
 
       if (!joined) {
         state.targetPid = pid;
@@ -149,17 +177,8 @@ class AudioSessionService {
         state.targetPid = pid;
         state.targetName = name;
 
-        const capture = await this._startCapture(pid);
-        const { player, subscription, stats } = attachCaptureToConnection(connection, capture.stream);
-
-        state.capture = capture;
-        state.player = player;
-        this._subscription = subscription;
-        this._stats = stats;
-        this._streamStartedAt = Date.now();
+        await this._attachLocked(connection, pid);
         if (typeof notify === 'function') this._notify = notify;
-
-        this._status = 'streaming';
         return { swapped: true };
       } catch (err) {
         // Still in the channel, but with no live capture. Another /source
@@ -220,8 +239,22 @@ class AudioSessionService {
   }
 
   _handleCaptureError(session, err) {
-    if (state.capture !== session) return; // superseded session — stale noise
+    if (state.capture !== session || session._handled) return; // stale or already handled
+    session._handled = true;
     console.error('[capture]', err.message);
+
+    // The source app closed (or restarted). Stay in the channel and wait for
+    // it to come back rather than dropping everyone's stream.
+    const exited = /target process exited/i.test(err.message);
+    if (exited && state.targetExe && state.connection) {
+      this._enqueue(async () => {
+        if (state.capture !== session) return;
+        this._detachCaptureLocked();
+        state.targetPid = null;
+        this._startWaiting();
+      }).catch(() => {});
+      return;
+    }
 
     const notify = this._notify;
     this._notify = null;
@@ -234,6 +267,96 @@ class AudioSessionService {
     if (notify) {
       try { notify(err); } catch (_) {}
     }
+  }
+
+  // Start capture on `pid` and wire it into the existing connection.
+  async _attachLocked(connection, pid) {
+    const capture = await this._startCapture(pid);
+    const { player, subscription, stats } = this._attach(connection, capture.stream);
+    state.capture = capture;
+    state.player = player;
+    this._subscription = subscription;
+    this._stats = stats;
+    this._streamStartedAt = Date.now();
+    this._status = 'streaming';
+  }
+
+  // Stop the current capture/player but keep the voice connection.
+  _detachCaptureLocked() {
+    try { state.player?.stop(); } catch (_) {}
+    try { this._subscription?.unsubscribe(); } catch (_) {}
+    const old = state.capture;
+    this._subscription = null;
+    this._stats = null;
+    this._streamStartedAt = null;
+    state.player = null;
+    state.capture = null;
+    if (old) old.stop().catch?.(() => {});
+  }
+
+  /** While waiting: { exe, remainingMs }. Otherwise null. */
+  getWaiting() {
+    if (!this._waiter) return null;
+    return { exe: state.targetExe, remainingMs: Math.max(0, this._waiter.deadline - Date.now()) };
+  }
+
+  _startWaiting() {
+    this._stopWaiting();
+    this._status = 'waiting';
+    const exe = state.targetExe;
+    console.warn(`[session] ${exe} closed — staying in the channel and waiting for it to reopen.`);
+
+    const waiter = { deadline: Date.now() + this._waitLimitMs, timer: null, busy: false };
+    this._waiter = waiter;
+
+    const tick = async () => {
+      if (this._waiter !== waiter || waiter.busy) return;
+      if (Date.now() > waiter.deadline) {
+        const notify = this._notify;
+        this._notify = null;
+        await this._enqueue(async () => {
+          if (this._waiter !== waiter) return;
+          console.warn(`[session] ${exe} did not come back within ${Math.round(this._waitLimitMs / 60000)} min — leaving the channel.`);
+          await this._teardownLocked();
+        }).catch(() => {});
+        if (notify) { try { notify(new Error(`${exe} closed and did not reopen`)); } catch (_) {} }
+        return;
+      }
+
+      waiter.busy = true;
+      try {
+        const procs = (await this._findProcesses())
+          .filter(p => p.name.toLowerCase() === String(exe).toLowerCase());
+        const pick = chooseCandidate(procs);
+        if (!pick) return;
+
+        await this._enqueue(async () => {
+          if (this._waiter !== waiter || !state.connection) return;
+          try {
+            await this._attachLocked(state.connection, pick.pid);
+          } catch {
+            this._status = 'waiting'; // e.g. no audio session yet — retry next tick
+            return;
+          }
+          this._stopWaiting();
+          state.targetPid = pick.pid;
+          state.targetName = pick.title || state.targetName;
+          console.log(`[session] ${exe} is back (process ${pick.pid}) — streaming again.`);
+        });
+      } catch (_) {
+        // listing failed — try again next tick
+      } finally {
+        waiter.busy = false;
+      }
+    };
+
+    waiter.timer = setInterval(tick, this._pollMs);
+    waiter.timer.unref?.();
+  }
+
+  _stopWaiting() {
+    if (this._waiter) clearInterval(this._waiter.timer);
+    this._waiter = null;
   }
 
   _wireConnection(connection) {
@@ -270,6 +393,7 @@ class AudioSessionService {
   }
 
   async _teardownLocked() {
+    this._stopWaiting();
     const connection = state.connection;
     const capture = state.capture;
 
@@ -298,4 +422,4 @@ class AudioSessionService {
 // Single shared instance — the only writer to the session state.
 const session = new AudioSessionService();
 
-module.exports = { session };
+module.exports = { session, AudioSessionService, chooseCandidate, WAIT_POLL_MS, WAIT_LIMIT_MS };

@@ -13,7 +13,12 @@ namespace AudioCapture
     // ─── Entry point ─────────────────────────────────────────────────────────────
     //
     // Sub-commands:
-    //   list-processes              → JSON array of { pid, name, title }
+    //   list-processes              → JSON array of { pid, name, title, path, audio }
+    //                                 (path = exe path or null; audio = has an
+    //                                 active audio session right now)
+    //   icons                       → JSON paths on stdin, { path: base64 PNG } out
+    //   tray                        → notification-area icon; "open"/"quit" on
+    //                                 stdout, "tip <text>"/"live 0|1" on stdin
     //   capture --pid <n> [--exclude-tree] [--verbose]
     //                               → raw s16le stereo 48 kHz PCM on stdout
     //                               → STATUS:/ERROR: lines on stderr
@@ -36,6 +41,8 @@ namespace AudioCapture
                 "list-processes" => ListProcesses(),
                 "capture"        => Capture(args[1..]),
                 "pick-window"    => PickWindow(),
+                "icons"          => UiCommands.Icons(),
+                "tray"           => UiCommands.Tray(),
                 "dpapi"          => Dpapi(args[1..]),
                 _                => Unknown(args[0])
             };
@@ -45,16 +52,22 @@ namespace AudioCapture
 
         static int ListProcesses()
         {
+            var playing = AudioSessions.ActivePids();
             var list = new List<object>();
             foreach (var p in Process.GetProcesses())
             {
                 try
                 {
+                    var title = p.MainWindowTitle;
                     list.Add(new
                     {
                         pid   = p.Id,
                         name  = p.ProcessName,
-                        title = p.MainWindowTitle
+                        title,
+                        // Path lookup costs a handle open; only needed for icons,
+                        // which the UI shows for windowed or playing processes.
+                        path  = title.Length > 0 || playing.Contains(p.Id) ? AudioSessions.ExePath(p.Id) : null,
+                        audio = playing.Contains(p.Id)
                     });
                 }
                 catch { /* access denied for some system processes */ }
@@ -292,6 +305,8 @@ namespace AudioCapture
             Console.Error.WriteLine("  AudioCapture.exe capture --pid <n> [--exclude-tree] [--verbose]");
             Console.Error.WriteLine("  AudioCapture.exe dpapi encrypt   (plaintext on stdin, base64 on stdout)");
             Console.Error.WriteLine("  AudioCapture.exe dpapi decrypt   (base64 on stdin, plaintext on stdout)");
+            Console.Error.WriteLine("  AudioCapture.exe icons           (JSON array of exe paths on stdin)");
+            Console.Error.WriteLine("  AudioCapture.exe tray            (notification-area icon; see Program.cs header)");
         }
     }
 }
