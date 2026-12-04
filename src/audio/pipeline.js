@@ -53,6 +53,7 @@ function createLiveBuffer(pcmStream) {
     while (pulling && queue.length > 0) {
       const chunk = queue.shift();
       stats.queuedBytes -= chunk.length;
+      applyGainMeter(chunk);
       pulling = out.push(chunk);
     }
     if (ended && queue.length === 0) out.push(null);
@@ -118,6 +119,53 @@ function createLiveBuffer(pcmStream) {
   return { stream: out, stats };
 }
 
+// ── Volume + level meter ─────────────────────────────────────────────────────
+// One shared mixer state: the UI sets `gain`, and the stage below applies it
+// and records the post-gain peak of each channel. readLevels() returns the
+// peaks since the last read (0..1) and resets them, so a 15 Hz poller sees
+// a proper peak-hold per frame rather than a single sample.
+const mixer = { gain: 1, peakL: 0, peakR: 0, lastAudioAt: 0 };
+
+function setGain(percent) {
+  const p = Math.max(0, Math.min(200, Number(percent) || 0));
+  mixer.gain = p / 100;
+  return p;
+}
+
+function readLevels() {
+  const levels = { l: mixer.peakL / 32768, r: mixer.peakR / 32768 };
+  mixer.peakL = 0;
+  mixer.peakR = 0;
+  return levels;
+}
+
+// Apply gain in place and record peaks. `chunk` is always whole frames (the
+// live buffer guarantees it) and is exclusively ours, so mutating is safe.
+// Done inside the live buffer's drain, NOT as a separate Transform — an extra
+// stream stage would add its own buffering outside the drop-oldest cap.
+function applyGainMeter(chunk) {
+  const g = mixer.gain;
+  let pl = mixer.peakL;
+  let pr = mixer.peakR;
+  for (let i = 0; i + 3 < chunk.length; i += FRAME_BYTES) {
+    let l = chunk.readInt16LE(i);
+    let r = chunk.readInt16LE(i + 2);
+    if (g !== 1) {
+      l = Math.max(-32768, Math.min(32767, Math.round(l * g)));
+      r = Math.max(-32768, Math.min(32767, Math.round(r * g)));
+      chunk.writeInt16LE(l, i);
+      chunk.writeInt16LE(r, i + 2);
+    }
+    const al = l < 0 ? -l : l;
+    const ar = r < 0 ? -r : r;
+    if (al > pl) pl = al;
+    if (ar > pr) pr = ar;
+  }
+  mixer.peakL = pl;
+  mixer.peakR = pr;
+  if (pl > 64 || pr > 64) mixer.lastAudioAt = Date.now();
+}
+
 // Diagnostic tap (opt-in via DEBUG_AUDIO=1): logs KB/3s and peak amplitude.
 function createDiagTap() {
   let windowBytes = 0;
@@ -149,7 +197,8 @@ function createDiagTap() {
 }
 
 // Creates a Discord AudioResource from a raw PCM Readable stream.
-// Pipeline: pcmStream → live buffer (60 ms pre-fill, 400 ms drop-oldest cap) → Opus encoder
+// Pipeline: pcmStream → live buffer (60 ms pre-fill, 400 ms drop-oldest cap,
+//           gain + meter applied on drain) → Opus encoder
 // The stream must be s16le, 48 kHz, 2-channel (what AudioCapture.exe produces).
 function createPcmResource(pcmStream) {
   const { stream, stats } = createLiveBuffer(pcmStream);
@@ -215,4 +264,4 @@ function attachCaptureToConnection(connection, pcmStream) {
   return { player, subscription, stats };
 }
 
-module.exports = { BYTES_PER_MS, createPcmResource, waitForReady, attachCaptureToConnection };
+module.exports = { BYTES_PER_MS, mixer, setGain, readLevels, createPcmResource, waitForReady, attachCaptureToConnection };

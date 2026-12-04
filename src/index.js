@@ -31,92 +31,71 @@ async function startBot() {
     console.error('[fatal-averted] Unhandled promise rejection:', err);
   });
 
+  const launcher = require('./ui/launcher');
+  const noWindow = args.includes('--no-window') || process.env.NO_UI_WINDOW === '1';
+
+  // One bot per Windows user: if it is already running, just bring its
+  // window back and exit instead of logging the same bot in twice.
+  const running = launcher.findRunningInstance();
+  if (running) {
+    console.log('The bot is already running — opening its window.');
+    if (!noWindow) launcher.openWindow(running);
+    return;
+  }
+
   // libsodium-wrappers loads a WebAssembly module asynchronously.
   // @discordjs/voice needs it ready before it can encrypt voice UDP packets;
   // without this await the voice connection handshake silently stalls.
   const sodium = require('libsodium-wrappers');
   await sodium.ready;
 
-  const { createClient, state } = require('./bot/client');
-  const { registerEvents }      = require('./bot/events');
-  const { session }             = require('./core/session');
-  const { getToken, loadConfig, configExists } = require('./config/config');
+  const runtime     = require('./bot/runtime');
+  const { session } = require('./core/session');
+  const actions     = require('./ui/actions');
+  const { startUiServer } = require('./ui/server');
+  const { hasUsableToken, loadConfig, configExists } = require('./config/config');
 
-  if (!configExists()) {
-    console.error('No config found. Run `npm run setup` first.');
-    process.exit(1);
-  }
-
-  let token, cfg;
-  try {
-    token = getToken();
-    cfg   = loadConfig();
-  } catch (err) {
-    console.error('Config error:', err.message);
-    process.exit(1);
-  }
-
-  const client = createClient();
-  registerEvents(client);
-
-  // Pre-populate state with saved target process name (PID resolved at /join time)
-  if (cfg.targetProcessName)
-    state.targetName = cfg.targetProcessName;
-
-  // ── Resolve the saved process name to a live PID at startup ─────────────────
-  // Non-fatal: user can always use /source to re-select.
-  if (cfg.targetProcessName) {
-    const { listProcesses } = require('./audio/capture');
-    listProcesses()
-      .then(async procs => {
-        const name    = cfg.targetProcessName.toLowerCase();
-        const matches = procs.filter(p => p.name.toLowerCase() === name);
-        if (matches.length === 1) {
-          // Unambiguous — safe to auto-resolve.
-          const match = matches[0];
-          await session.setTarget(match.pid, match.title || match.name);
-          console.log(`Auto-resolved source: ${state.targetName} (PID ${state.targetPid})`);
-        } else if (matches.length > 1) {
-          // Multiple processes share the name (e.g. Chrome's many PIDs). Picking
-          // the first would usually grab the wrong one (a GPU/background process,
-          // not the audio renderer), so leave the PID unset and let the user pick.
-          state.targetName = cfg.targetProcessName;
-          console.warn(`${matches.length} processes named "${cfg.targetProcessName}" are running.`);
-          console.warn('Use /source (no argument) to click the window you want to stream.');
-        } else {
-          console.warn(`Saved process "${cfg.targetProcessName}" is not running.`);
-          console.warn('Open the app, then use /source to re-select it.');
-        }
-      })
-      .catch(err => console.warn('Could not auto-resolve saved source:', err.message));
-  }
+  actions.initVolumeFromConfig();
 
   // ── Graceful shutdown ────────────────────────────────────────────────────────
   let shuttingDown = false;
-  async function shutdown(signal) {
+  async function shutdown(reason) {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`\n${signal} received — shutting down gracefully…`);
-    await session.destroy();
-    client.destroy();
+    console.log(`\n${reason} — shutting down gracefully…`);
+    launcher.clearLock();
+    await runtime.stop();
     process.exit(0);
   }
+  process.on('SIGINT',  () => shutdown('SIGINT received'));
+  process.on('SIGTERM', () => shutdown('SIGTERM received'));
+  process.on('exit',    () => launcher.clearLock());
 
-  process.on('SIGINT',  () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-
-  // Login
-  try {
-    await client.login(token);
-  } catch (err) {
-    if (err.code === 'TOKEN_INVALID')
-      console.error('Bot token is invalid. Re-run `npm run setup` to update it.');
-    else
-      console.error('Login failed:', err.message);
-    process.exit(1);
+  // The UI comes first: it is where first-time setup happens, and where a
+  // login failure is explained.
+  const url = await startUiServer({ onShutdown: () => shutdown('Quit from the app window') });
+  if (url) {
+    launcher.writeLock(url, Number(new URL(url).port));
+    if (!noWindow) launcher.openWindow(url);
   }
 
-  // Start web UI after login so the Discord client is ready for guild lookups
-  const { startUiServer } = require('./ui/server');
-  startUiServer(client);
+  const configured = configExists() && hasUsableToken() && (() => {
+    try { const c = loadConfig(); return !!(c.guildId && c.applicationId); } catch { return false; }
+  })();
+
+  if (!configured) {
+    if (!url) {
+      console.error('No usable config and the app window could not start. Run `npm run setup`.');
+      process.exit(1);
+    }
+    console.log('No usable config yet — finish setup in the app window.');
+    return;
+  }
+
+  try {
+    await runtime.start();
+  } catch (err) {
+    // Already explained in the UI; keep running so it can be fixed there.
+    if (!url) process.exit(1);
+  }
 }

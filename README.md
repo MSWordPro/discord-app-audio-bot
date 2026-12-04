@@ -65,30 +65,34 @@ All npm packages have prebuilt Windows x64 binaries — no C++ compiler needed.
 
 ---
 
-## 4. Run the setup wizard
+## 4. Start the bot
 
-```
-npm run setup
-```
+Double-click **`start.bat`** (or run `npm start`). The bot opens its own app window (an Edge app window, no tabs or address bar); the console stays minimized in the taskbar.
 
-The wizard walks you through:
+On first run the window walks you through setup:
 
-1. Verifying the native helper
-2. Entering your bot token (stored encrypted with Windows DPAPI)
-3. Picking a server and default voice channel
-4. Picking the target application
-5. A 3-second audio capture test
-6. Auto-registering slash commands
+1. Paste your bot token (stored encrypted with Windows DPAPI)
+2. Pick a server (or follow the invite link if the bot isn't in one yet)
+3. Pick a default voice channel
+4. Pick the app to stream: from a list with app icons, or by clicking its window
 
-Config is saved to `%APPDATA%\DiscordAppAudioBot\config.json`.
+Slash commands are registered automatically. Config is saved to `%APPDATA%\DiscordAppAudioBot\config.json`.
+
+Prefer the terminal? `npm run setup` (or `setup.bat`) still runs the original interactive wizard, including a 3-second capture test.
 
 ---
 
-## 5. Start the bot
+## The app window
 
-```
-npm start
-```
+- **Source**: the app being streamed, with its icon. *Change app* lists apps that have a window (grouped by program), with background processes one click away, or lets you click any window to pick it. The choice is remembered for next launch.
+- **Level meter + volume**: live stereo peak meter of what's being sent to Discord, and a 0–200% stream volume (double-click the slider to reset to 100%). Volume is remembered.
+- **Voice channel**: any voice channel in any server the bot is in, with who's listening. Channels where the bot lacks Connect/Speak are shown locked. Switching channel while live moves the stream.
+- **Go live / Stop streaming**, plus uptime, buffer depth and how much audio was skipped to stay live.
+- **Settings**: default server and channel, who may use the slash commands, replace the bot token, re-register slash commands, invite link.
+- **Activity**: the bot's log, collapsible at the bottom.
+- **Quit bot**: stops streaming and shuts the bot down.
+
+Running `start.bat` again while the bot is running just reopens its window. Use `npm start -- --no-window` (or `NO_UI_WINDOW=1`) to run without opening a window; the console prints the URL instead.
 
 ---
 
@@ -114,15 +118,9 @@ This bot streams audio from apps on the **host machine**, so commands are locked
 
 ---
 
-## Web UI
+## Security of the app window
 
-`npm start` also serves a local control panel (join/leave, source picker, live log mirror). It binds to `127.0.0.1` only and requires a per-launch access key — open it via the exact URL printed at startup:
-
-```
-[ui] Web UI → http://localhost:3000/?key=…
-```
-
-Set `UI_PORT` to change the port. If the port is busy the bot keeps running without the UI.
+The UI server binds to `127.0.0.1` only and requires a per-launch access key, passed in the URL the bot opens (also printed in the console). Host and Origin headers are validated against localhost, so other web pages can't drive it. Set `UI_PORT` to change the port (default 3000). If the port is busy the bot keeps running without the window.
 
 ---
 
@@ -171,9 +169,14 @@ src/
     pipeline.js     — PCM stream → live buffer → Discord AudioResource
   config/
     config.js       — DPAPI token encryption, config CRUD
+    discord-api.js  — REST helpers: validate token, list servers/channels, register commands
+  bot/runtime.js    — Discord client lifecycle (start after setup, restart on token change)
   ui/
-    server.js       — local web UI (Express + WebSocket, token-gated)
-    actions.js      — web UI adapters over core/session
+    server.js       — app-window backend (Express + WebSocket, token-gated, 15 Hz meter feed)
+    actions.js      — UI adapters over core/session, runtime and config
+    icons.js        — app icon extraction for the source picker
+    launcher.js     — opens the Edge app window; single-instance lock
+    public/index.html — the app window (vanilla JS, no build step)
   wizard/
     wizard.js       — interactive setup wizard
 
@@ -186,6 +189,6 @@ native/
     AudioCapture.exe  — prebuilt single-file self-contained binary
 ```
 
-**Audio path:** WASAPI process loopback (s16le, 48 kHz, stereo) → stdout pipe → Node.js `Readable` → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice.
+**Audio path:** WASAPI process loopback (s16le, 48 kHz, stereo) → stdout pipe → Node.js `Readable` → live buffer (gain + level meter applied on drain) → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice.
 
 **Expected latency:** ~100–150 ms app-to-ear (60 ms jitter pre-buffer + Opus 20 ms frame + Discord forwarding + client-side buffering). Buffered audio is hard-capped at 400 ms — if the pipeline ever stalls, the oldest audio is dropped so latency can never ratchet up permanently.

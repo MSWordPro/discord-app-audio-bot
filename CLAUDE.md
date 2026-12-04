@@ -6,12 +6,13 @@ Streams audio from **one specific running Windows application** (Spotify, a game
 
 ```
 npm install              # install deps (all have prebuilt win-x64 binaries; no C++ compiler)
-npm run setup            # interactive wizard: token, server, channel, app, capture test, register cmds
-npm start                # start the bot (node src/index.js)
+npm start                # start the bot + open its app window (first run = setup in the window)
+npm start -- --no-window # same, without opening a window (also NO_UI_WINDOW=1)
+npm run setup            # terminal wizard alternative: token, server, channel, app, capture test
 npm run deploy-commands  # (re)register slash commands
 ```
 
-`install.bat` (double-click, accept admin) checks Windows build, installs Node LTS via winget, runs `npm install`, and verifies the native helper.
+`start.bat` relaunches itself minimized and runs `npm start`. `install.bat` (double-click, accept admin) checks Windows build, installs Node LTS via winget, runs `npm install`, and verifies the native helper.
 
 ## Native helper
 
@@ -21,24 +22,34 @@ The repo ships **source only** for the helper. `AudioCapture.exe` must be at `na
 
 ```
 src/
-  index.js              entry point, startup / graceful shutdown
+  index.js              entry point: single-instance check → UI server → bot (or setup mode)
   core/session.js       AudioSessionService — SINGLE owner of the streaming session
                         (join/leave/hot-swap/disconnect cleanup, serialized via a
                         promise queue; commands and web UI are thin adapters)
   bot/
     client.js           discord.js client + shared state (session.js is the only writer)
+    runtime.js          client lifecycle: start / stop / restart, phase for the UI,
+                        auto-resolves the saved source on login
     events.js           ready + interactionCreate wiring + command authorization
     deploy-commands.js / delete-commands.js / delete-global-commands.js
     commands/           join.js  leave.js  source.js  status.js
   audio/
     capture.js          manages the AudioCapture.exe child process (awaitable stop())
-    pipeline.js         PCM stream -> bounded live buffer -> @discordjs/voice AudioResource
-  config/config.js      DPAPI token encryption + config CRUD (secret via stdin, never argv)
+    pipeline.js         PCM stream -> bounded live buffer -> @discordjs/voice AudioResource;
+                        also owns the `mixer` (gain + peak meter, applied in the
+                        buffer's drain — never add a separate Transform stage, it
+                        would buffer outside the 400 ms drop-oldest cap)
+  config/config.js      DPAPI token encryption + config CRUD (secret via stdin, never argv);
+                        DAAB_CONFIG_DIR overrides the config dir (testing setup mode)
+  config/discord-api.js REST helpers (validate token, guilds/channels, deploy commands)
   wizard/wizard.js      interactive setup wizard
-  ui/                   server.js + actions.js + public/index.html (local web UI)
+  ui/                   the app window: server.js (Express + WS, 1 s status, 15 Hz levels),
+                        actions.js, icons.js (PowerShell icon extraction, cached),
+                        launcher.js (Edge --app window + ui.lock single instance),
+                        public/index.html (vanilla JS; setup / desk / settings)
 ```
 
-**Audio path:** WASAPI process loopback (s16le, 48kHz, stereo) → stdout pipe → Node `Readable` → bounded live buffer (60ms pre-fill, 400ms drop-oldest cap) → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice. ~100–150ms app-to-ear latency; stalls drop oldest audio instead of adding permanent delay. Set `DEBUG_AUDIO=1` for pipeline diagnostics.
+**Audio path:** WASAPI process loopback (s16le, 48kHz, stereo) → stdout pipe → Node `Readable` → bounded live buffer (60ms pre-fill, 400ms drop-oldest cap, gain + meter on drain) → `@discordjs/voice` `StreamType.Raw` → Opus encoder → Discord UDP voice. ~100–150ms app-to-ear latency; stalls drop oldest audio instead of adding permanent delay. Set `DEBUG_AUDIO=1` for pipeline diagnostics.
 
 ## Slash commands
 
@@ -46,11 +57,12 @@ src/
 
 ## Config & secrets
 
-- Config: `%APPDATA%\DiscordAppAudioBot\config.json`.
+- Config: `%APPDATA%\DiscordAppAudioBot\config.json` (+ `ui.lock` = running instance's pid/url, removed on exit). Keys: token, applicationId, guildId, defaultVoiceChannelId, targetProcessName (remembered when picked in the UI), volume (0–200), ownerIds.
 - Bot token is encrypted with **Windows DPAPI**, tied to the Windows user account that ran `setup` — switching accounts requires re-running `npm run setup`. The secret travels to the helper over **stdin**, never argv.
 - Discord setup: OAuth2 scopes `bot` + `applications.commands` with **Connect** + **Speak**. No privileged intents.
 - Commands require **Administrator** by default; an optional `ownerIds` array in config.json restricts them to specific user IDs.
-- The web UI (`127.0.0.1:3000`, override with `UI_PORT`) requires the per-launch `?key=` URL printed at startup; Host/Origin are validated against localhost.
+- The app window (`127.0.0.1:3000`, override with `UI_PORT`) requires the per-launch `?key=` URL (launcher passes it to Edge; also printed). Host/Origin are validated against localhost. During setup/token change the entered token stays server-side (`pendingToken`) and is never sent back to the browser.
+- Settings that change the token or `ownerIds` restart the client (events.js reads ownerIds at registration), which stops any stream.
 
 ## Gotchas
 

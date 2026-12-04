@@ -1,515 +1,1038 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Discord Audio Bot</title>
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>App Audio → Discord</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23141A26'/%3E%3Crect x='7' y='14' width='3' height='9' rx='1.5' fill='%2346D39A'/%3E%3Crect x='12.5' y='9' width='3' height='14' rx='1.5' fill='%2346D39A'/%3E%3Crect x='18' y='12' width='3' height='11' rx='1.5' fill='%23F2B23E'/%3E%3Crect x='23.5' y='17' width='3' height='6' rx='1.5' fill='%2346D39A'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --ink:    #141A26;
+    --desk:   #1C2433;
+    --raised: #242E40;
+    --well:   #0F141E;
+    --line:   #2E3A50;
+    --text:   #E4E8F1;
+    --muted:  #8F9AB2;
+    --faint:  #5D6880;
+    --signal: #46D39A;
+    --amber:  #F2B23E;
+    --clip:   #F0584A;
+    --focus:  #8DB8FF;
 
-    :root {
-      --bg-0: #111214;
-      --bg-1: #1e1f22;
-      --bg-2: #2b2d31;
-      --bg-3: #313338;
-      --border: #1e1f22;
-      --text-primary: #dcddde;
-      --text-muted: #80848e;
-      --text-bright: #f2f3f5;
-      --green: #23a55a;
-      --red: #da373c;
-      --red-hover: #a12828;
-      --blue: #5865f2;
-      --blue-hover: #4752c4;
-      --secondary: #4e5058;
-      --secondary-hover: #6d6f78;
-      --log-error: #f87171;
-      --log-warn: #fbbf24;
-      --log-dim: #4e5058;
-    }
+    --display: 'Bahnschrift', 'DIN Alternate', 'Segoe UI', sans-serif;
+    --body:    'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
 
-    html, body {
-      height: 100%;
-      background: var(--bg-1);
-      color: var(--text-primary);
-      font-family: 'Segoe UI', system-ui, sans-serif;
-      font-size: 14px;
-      line-height: 1.5;
-      overflow: hidden;
-    }
+    --r-panel: 14px;
+    --r-ctl:   8px;
+  }
 
-    /* ── Layout ── */
-    #app {
-      display: grid;
-      grid-template-rows: auto auto auto 1fr;
-      height: 100vh;
-    }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--ink);
+    color: var(--text);
+    font: 14px/1.5 var(--body);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  [hidden] { display: none !important; }
 
-    /* ── Header ── */
-    header {
-      background: var(--bg-2);
-      border-bottom: 1px solid var(--border);
-      padding: 14px 20px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    header .logo { font-size: 20px; line-height: 1; }
-    header h1 { font-size: 15px; font-weight: 600; color: var(--text-bright); }
-    header .badge {
-      margin-left: auto;
-      font-size: 12px;
-      font-weight: 500;
-      padding: 3px 10px;
-      border-radius: 12px;
-      background: var(--secondary);
-      color: var(--text-primary);
-      transition: background 0.2s, color 0.2s;
-    }
-    header .badge.streaming { background: var(--green); color: #fff; }
-    header .badge.connected { background: #3ba55d; color: #fff; }
+  #app { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
 
-    /* ── Status strip ── */
-    #status-strip {
-      background: var(--bg-2);
-      border-bottom: 1px solid var(--border);
-      padding: 10px 20px;
-      display: flex;
-      gap: 28px;
-      font-size: 13px;
-      color: var(--text-muted);
-    }
-    .status-item { display: flex; align-items: center; gap: 6px; }
-    .status-item .label { color: var(--text-muted); }
-    .status-item .value { color: var(--text-primary); font-weight: 500; }
-    .status-item .value.none { color: var(--text-muted); font-style: italic; font-weight: 400; }
-    .dot {
-      width: 8px; height: 8px;
-      border-radius: 50%;
-      background: var(--secondary);
-      flex-shrink: 0;
-    }
-    .dot.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  /* ── Top bar ─────────────────────────────────────────────── */
+  .bar {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  .lamp {
+    display: flex; align-items: center; gap: 10px;
+    font-family: var(--display); font-weight: 600; font-size: 15px; letter-spacing: .02em;
+    padding: 6px 14px 6px 10px; border-radius: 999px;
+    background: var(--desk); color: var(--muted);
+    border: 1px solid var(--line);
+    transition: background .25s, color .25s, border-color .25s;
+  }
+  .lamp i { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); transition: background .25s, box-shadow .25s; }
+  .lamp.live { color: #fff; background: #3A1D22; border-color: #6B2A2E; }
+  .lamp.live i { background: var(--clip); box-shadow: 0 0 0 3px rgba(240,88,74,.25), 0 0 14px var(--clip); }
+  .lamp.busy i { background: var(--amber); }
 
-    /* ── Controls ── */
-    #controls {
-      background: var(--bg-3);
-      border-bottom: 1px solid var(--border);
-      padding: 10px 20px;
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    button {
-      border: none;
-      border-radius: 4px;
-      padding: 7px 18px;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.15s, opacity 0.15s;
-    }
-    button:disabled { opacity: 0.4; cursor: not-allowed; }
-    .btn-primary  { background: var(--blue);      color: #fff; }
-    .btn-primary:hover:not(:disabled)  { background: var(--blue-hover); }
-    .btn-danger   { background: var(--red);       color: #fff; }
-    .btn-danger:hover:not(:disabled)   { background: var(--red-hover); }
-    .btn-secondary { background: var(--secondary); color: var(--text-primary); }
-    .btn-secondary:hover:not(:disabled){ background: var(--secondary-hover); }
-    .btn-ghost    { background: transparent; color: var(--text-muted); margin-left: auto; font-size: 12px; }
-    .btn-ghost:hover:not(:disabled)    { color: var(--text-primary); }
+  .identity { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+  .identity b { font-family: var(--display); font-weight: 600; font-size: 15px; }
+  .identity span { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .identity span.err { color: var(--clip); }
+  .bar .spacer { flex: 1; }
 
-    /* ── Log ── */
-    #log {
-      overflow-y: auto;
-      padding: 10px 20px 16px;
-      font-family: 'Consolas', 'Cascadia Code', monospace;
-      font-size: 12.5px;
-      line-height: 1.65;
-      background: var(--bg-1);
-    }
-    #log::-webkit-scrollbar { width: 6px; }
-    #log::-webkit-scrollbar-track { background: transparent; }
-    #log::-webkit-scrollbar-thumb { background: var(--secondary); border-radius: 3px; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    border: 1px solid var(--line); background: var(--desk);
+    padding: 8px 14px; border-radius: var(--r-ctl); cursor: pointer;
+    font-weight: 500; white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--raised); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.quiet { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.quiet:hover:not(:disabled) { color: var(--text); background: var(--desk); }
+  .btn.primary { background: var(--signal); border-color: var(--signal); color: #0B2A1D; font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { background: #5FE0AB; }
+  .btn.danger { border-color: #6B2A2E; color: #FFB4AA; }
+  .btn.danger:hover:not(:disabled) { background: #3A1D22; }
+  .btn svg { width: 16px; height: 16px; flex: none; }
 
-    .log-entry { display: flex; gap: 8px; }
-    .log-ts { color: var(--text-muted); flex-shrink: 0; user-select: none; }
-    .log-text { word-break: break-word; }
-    .log-entry.error .log-text { color: var(--log-error); }
-    .log-entry.warn  .log-text { color: var(--log-warn); }
-    .log-entry.dim   .log-text { color: var(--log-dim); }
+  main { overflow: auto; }
 
-    /* ── Source picker modal ── */
-    #modal-backdrop {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.75);
-      z-index: 100;
-      align-items: center;
-      justify-content: center;
-    }
-    #modal-backdrop.open { display: flex; }
+  /* ── Desk: source → signal → channel ─────────────────────── */
+  .desk {
+    max-width: 1080px; margin: 0 auto; padding: 36px 28px 28px;
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(250px, 1.05fr) minmax(0,1fr);
+    grid-template-areas: "src sig chan" "go go go" "health health health";
+    gap: 0 0; row-gap: 26px; align-items: stretch;
+  }
+  .endpoint {
+    background: var(--desk); border: 1px solid var(--line); border-radius: var(--r-panel);
+    padding: 20px; display: flex; flex-direction: column; gap: 14px; min-height: 236px;
+  }
+  .endpoint h2 { margin: 0; font: 600 13px/1 var(--display); color: var(--muted); letter-spacing: .03em; }
+  .endpoint .who { display: flex; gap: 14px; align-items: center; min-width: 0; }
+  .endpoint .who > div { min-width: 0; }
+  .endpoint .title {
+    font: 600 20px/1.2 var(--display); margin: 0;
+    overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .endpoint .sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .endpoint .empty { color: var(--muted); }
+  .endpoint .foot { margin-top: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .note { font-size: 12.5px; color: var(--amber); }
+  .note.err { color: var(--clip); }
 
-    #modal {
-      background: var(--bg-2);
-      border-radius: 8px;
-      width: 500px;
-      max-width: 90vw;
-      max-height: 75vh;
-      display: flex;
-      flex-direction: column;
-      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-      overflow: hidden;
-    }
-    .modal-header {
-      padding: 16px 20px;
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-bright);
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .modal-close {
-      background: none;
-      border: none;
-      color: var(--text-muted);
-      font-size: 18px;
-      cursor: pointer;
-      padding: 0;
-      line-height: 1;
-    }
-    .modal-close:hover { color: var(--text-primary); }
-    .modal-search { padding: 12px 16px; border-bottom: 1px solid var(--border); }
-    .modal-search input {
-      width: 100%;
-      background: var(--bg-1);
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      color: var(--text-primary);
-      padding: 8px 12px;
-      font-size: 13px;
-      outline: none;
-      font-family: inherit;
-    }
-    .modal-search input:focus { border-color: var(--blue); }
-    .modal-search input::placeholder { color: var(--text-muted); }
+  .appicon {
+    width: 52px; height: 52px; border-radius: 12px; flex: none;
+    display: grid; place-items: center; background: var(--raised);
+    font: 600 22px/1 var(--display); color: var(--text);
+  }
+  .appicon img { width: 36px; height: 36px; image-rendering: auto; }
+  .appicon.sm { width: 34px; height: 34px; border-radius: 9px; font-size: 15px; }
+  .appicon.sm img { width: 24px; height: 24px; }
 
-    #process-list { overflow-y: auto; flex: 1; }
-    #process-list::-webkit-scrollbar { width: 6px; }
-    #process-list::-webkit-scrollbar-track { background: transparent; }
-    #process-list::-webkit-scrollbar-thumb { background: var(--secondary); border-radius: 3px; }
+  .listeners { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+  .faces { display: flex; }
+  .faces span {
+    width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+    font: 600 11px/1 var(--display); color: var(--ink); border: 2px solid var(--desk); margin-left: -7px;
+  }
+  .faces span:first-child { margin-left: 0; }
 
-    .process-item {
-      padding: 10px 16px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .process-item:hover { background: var(--bg-3); }
-    .process-item.active { background: #3c4270; }
-    .process-name { font-weight: 500; font-size: 13px; color: var(--text-bright); }
-    .process-exe  { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
-    .process-pid  { font-family: monospace; font-size: 12px; color: var(--text-muted); flex-shrink: 0; }
-    .modal-empty  { padding: 20px 16px; color: var(--text-muted); text-align: center; }
-  </style>
+  /* the signal path */
+  .signal { grid-area: sig; position: relative; display: flex; flex-direction: column; justify-content: center; padding: 0 22px; gap: 18px; }
+  .wire { position: absolute; left: 0; right: 0; top: 50%; height: 2px; background: var(--line); z-index: 0; }
+  .live .wire {
+    background: repeating-linear-gradient(90deg, var(--signal) 0 10px, transparent 10px 18px);
+    background-size: 18px 2px;
+    animation: flow .6s linear infinite;
+  }
+  @keyframes flow { to { background-position: 18px 0; } }
+
+  .meter {
+    position: relative; z-index: 1;
+    background: var(--well); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 16px 12px;
+  }
+  .meter-row { display: grid; grid-template-columns: 14px 1fr; align-items: center; gap: 10px; }
+  .meter-row + .meter-row { margin-top: 8px; }
+  .meter-row b { font: 600 11px/1 var(--display); color: var(--faint); }
+  .track { position: relative; height: 14px; border-radius: 3px; overflow: hidden; background: #192130; }
+  .track .fill {
+    position: absolute; inset: 0;
+    background: linear-gradient(90deg, var(--signal) 0 72%, var(--amber) 72% 90%, var(--clip) 90%);
+    -webkit-mask: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+            mask: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+    clip-path: inset(0 100% 0 0);
+  }
+  .track .hold { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); left: 0; opacity: 0; }
+  .scale { display: grid; grid-template-columns: 14px 1fr; gap: 10px; margin-top: 6px; }
+  .scale div { position: relative; height: 12px; font: 10.5px/1 var(--display); color: var(--faint); }
+  .scale span { position: absolute; transform: translateX(-50%); }
+  .scale span:last-child { transform: translateX(-100%); }
+  .scale-unit { position: absolute; left: 16px; bottom: 12px; font: 10.5px/1 var(--display); color: var(--faint); }
+
+  .volume { position: relative; z-index: 1; background: var(--well); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  .volume label { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .volume output { font: 600 15px/1 var(--display); color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; background: transparent; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(90deg, var(--text) 0 var(--pct, 50%), var(--line) var(--pct, 50%));
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; margin-top: -7px;
+    background: var(--text); border: 3px solid var(--well);
+  }
+  .volume .marks { display: flex; justify-content: space-between; font: 10.5px/1 var(--display); color: var(--faint); }
+
+  .golive { grid-area: go; display: flex; justify-content: center; align-items: center; gap: 14px; }
+  .golive .btn { min-width: 190px; padding: 13px 26px; font-size: 15px; font-family: var(--display); letter-spacing: .02em; }
+  .golive .hint { color: var(--muted); font-size: 12.5px; }
+
+  .health { grid-area: health; display: flex; justify-content: center; gap: 30px; color: var(--muted); font-size: 12.5px; }
+  .health b { font: 600 14px/1 var(--display); color: var(--text); font-variant-numeric: tabular-nums; margin-right: 5px; }
+
+  #src { grid-area: src; } #chan { grid-area: chan; }
+
+  /* ── Activity drawer ─────────────────────────────────────── */
+  .activity { border-top: 1px solid var(--line); background: var(--well); }
+  .activity summary {
+    list-style: none; cursor: pointer; display: flex; gap: 12px; align-items: center;
+    padding: 9px 22px; color: var(--muted); font-size: 12.5px;
+  }
+  .activity summary::-webkit-details-marker { display: none; }
+  .activity summary b { font-family: var(--display); font-weight: 600; color: var(--text); flex: none; }
+  .activity summary .last { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: Consolas, monospace; font-size: 12px; }
+  .activity summary .chev { transition: transform .2s; }
+  .activity[open] summary .chev { transform: rotate(180deg); }
+  #log {
+    height: 34vh; overflow-y: auto; padding: 4px 22px 14px;
+    font: 12px/1.65 'Cascadia Mono', Consolas, monospace;
+  }
+  #log div { display: flex; gap: 10px; }
+  #log time { color: var(--faint); flex: none; }
+  #log .error { color: #FF9C90; } #log .warn { color: var(--amber); } #log .dim { color: var(--faint); }
+
+  /* ── Sheets (pickers, settings) ──────────────────────────── */
+  .scrim { position: fixed; inset: 0; background: rgba(7,10,16,.66); z-index: 50; display: flex; justify-content: flex-end; }
+  .sheet {
+    width: min(520px, 100vw); height: 100%; background: var(--desk); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; animation: slide .18s ease-out;
+  }
+  @keyframes slide { from { transform: translateX(28px); opacity: 0; } }
+  .sheet header { display: flex; align-items: center; gap: 10px; padding: 18px 20px 12px; }
+  .sheet header h2 { margin: 0; flex: 1; font: 600 19px/1.2 var(--display); }
+  .sheet .tools { padding: 0 20px 12px; display: flex; gap: 8px; }
+  .sheet .body { flex: 1; overflow-y: auto; padding: 4px 12px 20px; }
+  .sheet footer { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  .sheet footer .msg { margin-right: auto; font-size: 12.5px; color: var(--muted); }
+
+  .search {
+    flex: 1; background: var(--well); border: 1px solid var(--line); border-radius: var(--r-ctl);
+    padding: 8px 12px; outline: none;
+  }
+  .search:focus { border-color: var(--focus); }
+
+  .group-h { font: 600 12.5px/1 var(--display); color: var(--muted); padding: 16px 8px 8px; letter-spacing: .02em; }
+  .row {
+    display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+    padding: 9px 8px; border-radius: 10px; border: 0; background: transparent; cursor: pointer;
+  }
+  .row:hover { background: var(--raised); }
+  .row.on { background: #1F3A33; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .tag { font-size: 11.5px; color: var(--muted); flex: none; }
+  .row .tag.ok { color: var(--signal); }
+  .row:disabled { cursor: not-allowed; opacity: .5; }
+  .sub-rows { margin-left: 46px; border-left: 1px solid var(--line); padding-left: 6px; }
+  .empty-state { padding: 30px 12px; color: var(--muted); text-align: center; }
+  .changlyph { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--raised); color: var(--muted); flex: none; }
+  .changlyph svg { width: 18px; height: 18px; }
+  .guildicon { width: 22px; height: 22px; border-radius: 6px; vertical-align: -6px; margin-right: 8px; }
+
+  .clickpick {
+    margin: 4px 8px 6px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line);
+    display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: 13px;
+  }
+  .clickpick.armed { border-color: var(--amber); color: var(--text); }
+
+  /* forms */
+  .field { padding: 6px 8px 18px; }
+  .field > label, .field > .lbl { display: block; font: 600 13.5px/1.3 var(--display); margin-bottom: 4px; }
+  .field p { margin: 0 0 8px; color: var(--muted); font-size: 12.5px; max-width: 62ch; }
+  .field a { color: var(--focus); }
+  .input, select.input, textarea.input {
+    width: 100%; background: var(--well); border: 1px solid var(--line); border-radius: var(--r-ctl);
+    padding: 9px 12px; outline: none;
+  }
+  .input:focus { border-color: var(--focus); }
+  textarea.input { min-height: 70px; resize: vertical; font-family: Consolas, monospace; font-size: 12.5px; }
+  .inline { display: flex; gap: 8px; }
+  .field > label.radio { font: inherit; margin: 0; }
+  .radio { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+  .radio input { margin-top: 4px; accent-color: var(--signal); }
+  .ok-line { color: var(--signal); font-size: 12.5px; }
+  .err-line { color: var(--clip); font-size: 12.5px; }
+
+  /* ── Setup ───────────────────────────────────────────────── */
+  .setup { max-width: 640px; margin: 0 auto; padding: 40px 28px 60px; }
+  .setup h1 { font: 600 30px/1.15 var(--display); margin: 0 0 8px; letter-spacing: -.005em; }
+  .setup > p { color: var(--muted); margin: 0 0 28px; max-width: 58ch; }
+  .steps { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+  .step { position: relative; padding: 0 0 26px 50px; counter-increment: step; }
+  .step::before {
+    content: counter(step); position: absolute; left: 0; top: -2px;
+    width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+    font: 600 14px/1 var(--display); background: var(--desk); border: 1px solid var(--line); color: var(--muted);
+  }
+  .step::after { content: ''; position: absolute; left: 15px; top: 32px; bottom: 4px; width: 1px; background: var(--line); }
+  .step:last-child::after { display: none; }
+  .step.done::before { content: '✓'; background: #1F3A33; border-color: #2E6B55; color: var(--signal); }
+  .step.current::before { border-color: var(--text); color: var(--text); }
+  .step h3 { margin: 2px 0 6px; font: 600 17px/1.3 var(--display); }
+  .step.todo h3 { color: var(--faint); }
+  .step .summary { color: var(--muted); font-size: 13px; }
+  .step .content { margin-top: 10px; }
+  .step .content p { margin: 0 0 10px; color: var(--muted); font-size: 13px; max-width: 58ch; }
+  .step .content a { color: var(--focus); }
+  .choice-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .choice-list .row { background: var(--desk); border: 1px solid var(--line); }
+  .choice-list .row:hover { background: var(--raised); }
+
+  /* ── Toast + closed screen ───────────────────────────────── */
+  #toast {
+    position: fixed; left: 50%; bottom: 58px; transform: translateX(-50%) translateY(10px);
+    background: var(--text); color: var(--ink); padding: 10px 16px; border-radius: 10px; font-weight: 500;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 80; max-width: 80vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%); }
+  #toast.err { background: #FFB4AA; color: #3A1210; }
+  .closed { height: 100vh; display: grid; place-items: center; text-align: center; padding: 30px; }
+  .closed h1 { font: 600 26px/1.2 var(--display); margin: 0 0 8px; }
+  .closed p { color: var(--muted); margin: 0; max-width: 46ch; }
+
+  @media (max-width: 820px) {
+    .desk { grid-template-columns: 1fr; grid-template-areas: "src" "sig" "chan" "go" "health"; row-gap: 16px; }
+    .signal { padding: 0; }
+    .wire { display: none; }
+    .endpoint { min-height: 0; }
+    .health { flex-wrap: wrap; gap: 14px; }
+    .bar { padding: 12px 14px; }
+    .identity span { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
 </head>
 <body>
 <div id="app">
-
-  <!-- Header -->
-  <header>
-    <span class="logo">&#127925;</span>
-    <h1>Discord Audio Bot</h1>
-    <span class="badge" id="badge">Disconnected</span>
-  </header>
-
-  <!-- Status strip -->
-  <div id="status-strip">
-    <div class="status-item">
-      <span class="label">Source</span>
-      <span class="value none" id="st-source">None selected</span>
-    </div>
-    <div class="status-item">
-      <span class="label">Channel</span>
-      <span class="value none" id="st-channel">—</span>
-    </div>
-    <div class="status-item">
-      <div class="dot" id="st-dot"></div>
-      <span id="st-streaming">Idle</span>
-    </div>
+  <div class="bar">
+    <div class="lamp" id="lamp"><i></i><span id="lamp-text">Off air</span></div>
+    <div class="identity"><b id="bot-name">App Audio → Discord</b><span id="bot-sub">Starting…</span></div>
+    <div class="spacer"></div>
+    <button class="btn quiet" id="btn-settings" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      Settings
+    </button>
+    <button class="btn quiet" id="btn-quit" type="button" title="Stop streaming and close the bot">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg>
+      Quit bot
+    </button>
   </div>
 
-  <!-- Controls -->
-  <div id="controls">
-    <button class="btn-primary"    id="btn-join"   onclick="doJoin()">Join</button>
-    <button class="btn-danger"     id="btn-leave"  onclick="doLeave()">Leave</button>
-    <button class="btn-secondary"  id="btn-source" onclick="openPicker()">Select Source</button>
-    <button class="btn-ghost"                       onclick="clearLog()">Clear log</button>
-  </div>
+  <main id="main"></main>
 
-  <!-- Log -->
-  <div id="log"></div>
-
+  <details class="activity" id="activity">
+    <summary><b>Activity</b><span class="last" id="log-last"></span>
+      <svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 15-6-6-6 6"/></svg>
+    </summary>
+    <div id="log" role="log" aria-live="polite"></div>
+  </details>
 </div>
-
-<!-- Source picker modal -->
-<div id="modal-backdrop">
-  <div id="modal">
-    <div class="modal-header">
-      Select Audio Source
-      <button class="modal-close" onclick="closePicker()">&#x2715;</button>
-    </div>
-    <div class="modal-search">
-      <input id="search-input" type="text" placeholder="Filter by name or title…" autocomplete="off" />
-    </div>
-    <div id="process-list"></div>
-  </div>
-</div>
+<div id="toast" role="status"></div>
+<div id="layer"></div>
 
 <script>
-  // ── Access key ────────────────────────────────────────────────────────────
-  // The bot prints a per-launch URL containing ?key=…; remember it for this
-  // tab and strip it from the address bar.
-  const KEY = (() => {
-    const fromUrl = new URLSearchParams(location.search).get('key');
-    if (fromUrl) {
-      sessionStorage.setItem('uiKey', fromUrl);
-      history.replaceState(null, '', location.pathname);
-    }
-    return fromUrl || sessionStorage.getItem('uiKey') || '';
-  })();
+'use strict';
 
-  function authHeaders(extra) {
-    return Object.assign({ 'Authorization': 'Bearer ' + KEY }, extra || {});
+// ── Plumbing ───────────────────────────────────────────────────────────────
+const KEY = (() => {
+  const fromUrl = new URLSearchParams(location.search).get('key');
+  if (fromUrl) {
+    sessionStorage.setItem('uiKey', fromUrl);
+    history.replaceState(null, '', location.pathname);
+  }
+  return fromUrl || sessionStorage.getItem('uiKey') || '';
+})();
+
+async function api(path, body) {
+  const opts = { headers: { Authorization: 'Bearer ' + KEY } };
+  if (body !== undefined) {
+    opts.method = 'POST';
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch('/api' + path, opts);
+  let data = null;
+  try { data = await r.json(); } catch { /* empty */ }
+  if (!r.ok) throw new Error(data?.error || `Request failed (${r.status})`);
+  return data;
+}
+
+// Tiny DOM builder — all text goes through textContent, never innerHTML.
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'html') el.innerHTML = v; // only ever used with static SVG below
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const $ = id => document.getElementById(id);
+// replaceChildren() would print null/false as text; drop them like h() does.
+function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat().filter(k => k != null && k !== false)
+    .map(k => k instanceof Node ? k : document.createTextNode(String(k))));
+}
+
+const ICON = {
+  speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  cursor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" width="22" height="22"><path d="m4 3 7 17 2.5-7.5L21 10z"/></svg>',
+};
+
+let toastTimer;
+function toast(text, isErr) {
+  const t = $('toast');
+  t.textContent = text;
+  t.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.className = '', isErr ? 5000 : 2600);
+}
+
+async function run(btn, fn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fn();
+    if (r?.message) toast(r.message);
+    return r;
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function hue(str) { let x = 0; for (const c of str) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; }
+function initial(name) { return (name || '?').replace(/[^\p{L}\p{N}]/gu, '').charAt(0).toUpperCase() || '?'; }
+function fmtUptime(ms) {
+  const s = Math.floor(ms / 1000), hh = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return hh ? `${hh}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`;
+}
+
+// ── App icons (cached per exe name) ─────────────────────────────────────────
+const icons = new Map();
+async function loadIcons(names) {
+  const need = [...new Set(names)].filter(n => n && !icons.has(n.toLowerCase()));
+  if (!need.length) return false;
+  need.forEach(n => icons.set(n.toLowerCase(), null));
+  try {
+    const got = await api('/icons', { names: need });
+    for (const [n, url] of Object.entries(got)) icons.set(n.toLowerCase(), url);
+    return true;
+  } catch { return false; }
+}
+function appIcon(exe, label, small) {
+  const url = exe && icons.get(exe.toLowerCase());
+  const el = h('div', { class: 'appicon' + (small ? ' sm' : '') });
+  if (url) el.append(h('img', { src: url, alt: '' }));
+  else {
+    el.textContent = initial(label || exe);
+    el.style.background = `hsl(${hue(exe || label || '')} 30% 26%)`;
+  }
+  return el;
+}
+
+// ── State ───────────────────────────────────────────────────────────────────
+let S = null;              // last status from the server
+let chosenChannel = null;  // channel picked for the next "Go live" (null = default)
+let view = null;           // 'desk' | 'setup'
+
+// ── Top bar ─────────────────────────────────────────────────────────────────
+function renderBar() {
+  const live = S.session === 'streaming';
+  const busy = ['starting', 'swapping', 'stopping'].includes(S.session);
+  $('lamp').className = 'lamp' + (live ? ' live' : busy ? ' busy' : '');
+  $('lamp-text').textContent = live ? 'Live' : busy ? (S.session === 'stopping' ? 'Stopping' : 'Connecting') : 'Off air';
+
+  const b = S.bot, sub = $('bot-sub');
+  $('bot-name').textContent = b.tag ? b.tag.replace(/#0$/, '') : 'App Audio → Discord';
+  sub.className = '';
+  if (b.phase === 'online') sub.textContent = 'Bot online';
+  else if (b.phase === 'connecting') sub.textContent = 'Logging in to Discord…';
+  else if (b.phase === 'error') { sub.textContent = b.error; sub.className = 'err'; }
+  else sub.textContent = 'Not set up yet';
+  $('btn-settings').disabled = b.phase === 'setup' && view === 'setup';
+}
+
+// ── Desk ────────────────────────────────────────────────────────────────────
+function buildDesk() {
+  const main = $('main');
+  main.replaceChildren(h('div', { class: 'desk', id: 'desk' },
+    h('section', { class: 'endpoint', id: 'src', 'aria-label': 'Audio source' }),
+    h('div', { class: 'signal' },
+      h('div', { class: 'wire' }),
+      h('div', { class: 'meter', 'aria-label': 'Output level' },
+        h('div', { class: 'meter-row' }, h('b', {}, 'L'), h('div', { class: 'track' }, h('div', { class: 'fill', id: 'fill-l' }), h('div', { class: 'hold', id: 'hold-l' }))),
+        h('div', { class: 'meter-row' }, h('b', {}, 'R'), h('div', { class: 'track' }, h('div', { class: 'fill', id: 'fill-r' }), h('div', { class: 'hold', id: 'hold-r' }))),
+        h('div', { class: 'scale' }, h('i'), h('div', {},
+          ...[-48, -36, -24, -12, -6, 0].map(db => h('span', { style: `left:${dbToPct(db)}%` }, db)))),
+        h('div', { class: 'scale-unit' }, 'dB'),
+      ),
+      h('div', { class: 'volume' },
+        h('label', { for: 'vol' }, 'Stream volume', h('output', { id: 'vol-out' }, '100%')),
+        h('input', { type: 'range', id: 'vol', min: 0, max: 200, step: 1, value: 100, 'aria-describedby': 'vol-marks' }),
+        h('div', { class: 'marks', id: 'vol-marks' }, h('span', {}, 'Mute'), h('span', {}, 'Original'), h('span', {}, 'Double')),
+      ),
+    ),
+    h('section', { class: 'endpoint', id: 'chan', 'aria-label': 'Voice channel' }),
+    h('div', { class: 'golive', id: 'golive' }),
+    h('div', { class: 'health', id: 'health' }),
+  ));
+
+  const vol = $('vol');
+  let volTimer;
+  vol.addEventListener('input', () => {
+    setVolUi(+vol.value);
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => api('/volume', { volume: +vol.value }).catch(e => toast(e.message, true)), 60);
+  });
+  vol.addEventListener('dblclick', () => { vol.value = 100; vol.dispatchEvent(new Event('input')); });
+  view = 'desk';
+}
+
+function setVolUi(v) {
+  const vol = $('vol');
+  vol.style.setProperty('--pct', (v / 2) + '%');
+  $('vol-out').textContent = v + '%';
+}
+
+let lastSrcKey = '', lastChanKey = '', lastGoKey = '';
+function renderDesk() {
+  const live = S.session === 'streaming';
+  const inChannel = !!S.channel;
+  $('desk').classList.toggle('live', live);
+
+  // volume (don't fight the user's drag)
+  const vol = $('vol');
+  if (document.activeElement !== vol && +vol.value !== S.volume) { vol.value = S.volume; setVolUi(S.volume); }
+
+  // source panel
+  const src = S.source;
+  const silentNote = live && S.silentMs != null && S.silentMs > 8000
+    ? `No sound from this app for ${Math.round(S.silentMs / 1000)} s.` : null;
+  const srcKey = JSON.stringify([src, silentNote, icons.size]);
+  if (srcKey !== lastSrcKey) {
+    lastSrcKey = srcKey;
+    const exe = src?.exe;
+    fill($('src'), 
+      h('h2', {}, 'Source'),
+      src
+        ? h('div', { class: 'who' }, appIcon(exe, src.name),
+            h('div', {}, h('p', { class: 'title', title: src.name || '' }, src.name || exe),
+              h('div', { class: 'sub' }, src.pid ? `${exe ? exe + '.exe, ' : ''}process ${src.pid}` : 'Not running right now')))
+        : h('p', { class: 'empty' }, 'Choose the app whose sound you want to stream: a music player, a game or a browser.'),
+      silentNote && h('div', { class: 'note' }, silentNote),
+      src && !src.pid && h('div', { class: 'note' }, 'Open the app, then choose it again.'),
+      h('div', { class: 'foot' }, h('button', { class: 'btn', type: 'button', onclick: openSourcePicker }, src ? 'Change app' : 'Choose app')),
+    );
+    if (exe && !icons.has(exe.toLowerCase())) loadIcons([exe]).then(ok => ok && (lastSrcKey = ''));
   }
 
-  // ── State ────────────────────────────────────────────────────────────────
-  let currentPid = null;
-  let allProcs   = [];
-  let ws;
-
-  // ── WebSocket ─────────────────────────────────────────────────────────────
-  function connect() {
-    ws = new WebSocket('ws://' + location.host + '/?key=' + encodeURIComponent(KEY));
-
-    ws.onopen = () => {
-      addLog('info', '[ui] Connected to bot.');
-    };
-
-    ws.onmessage = e => {
-      const msg = JSON.parse(e.data);
-      if      (msg.type === 'status') applyStatus(msg);
-      else if (msg.type === 'log')    addLog(msg.level, msg.text);
-    };
-
-    ws.onclose = () => {
-      addLog('error', '[ui] Connection lost — retrying in 3 s…');
-      setTimeout(connect, 3000);
-    };
-
-    ws.onerror = () => {};
+  // channel panel
+  const ch = S.channel || chosenChannel || S.defaultChannel;
+  const online = S.bot.phase === 'online';
+  const chanKey = JSON.stringify([ch, inChannel, online, !!chosenChannel]);
+  if (chanKey !== lastChanKey) {
+    lastChanKey = chanKey;
+    const members = ch?.members || [];
+    fill($('chan'), 
+      h('h2', {}, inChannel ? 'Streaming to' : 'Voice channel'),
+      ch
+        ? h('div', { class: 'who' },
+            h('div', { class: 'changlyph appicon', html: ICON.speaker }),
+            h('div', {}, h('p', { class: 'title' }, ch.name), h('div', { class: 'sub' }, ch.guildName)))
+        : h('p', { class: 'empty' }, online ? 'Choose a voice channel to stream into.' : 'Available once the bot is online.'),
+      ch && h('div', { class: 'listeners' },
+        members.length
+          ? [h('div', { class: 'faces' }, members.slice(0, 5).map(m => h('span', { style: `background:hsl(${hue(m)} 55% 70%)`, title: m }, initial(m)))),
+             members.length === 1 ? `${members[0]} is here` : `${members.length} people here`]
+          : 'Nobody is in this channel'),
+      h('div', { class: 'foot' },
+        h('button', { class: 'btn', type: 'button', onclick: openChannelPicker, disabled: !online }, ch ? 'Change channel' : 'Choose channel'),
+        !inChannel && ch && !chosenChannel && S.defaultChannel && h('span', { class: 'sub' }, 'Your default')),
+    );
   }
 
-  // ── Status rendering ──────────────────────────────────────────────────────
-  function applyStatus(s) {
-    const badge = document.getElementById('badge');
-
-    if (s.streaming) {
-      badge.textContent = 'Streaming';
-      badge.className   = 'badge streaming';
-    } else if (s.connected) {
-      badge.textContent = 'Connected';
-      badge.className   = 'badge connected';
+  // go live
+  const busy = ['starting', 'swapping', 'stopping'].includes(S.session);
+  const goKey = JSON.stringify([S.session, !!src?.pid, !!ch, online]);
+  if (goKey !== lastGoKey) {
+    lastGoKey = goKey;
+    const go = $('golive');
+    if (inChannel) {
+      fill(go, h('button', { class: 'btn danger', type: 'button', disabled: busy, onclick: e => run(e.currentTarget, () => api('/leave', {})) }, busy ? 'Working…' : 'Stop streaming'),
+        S.session === 'connected' && h('span', { class: 'hint note' }, 'In the channel but not capturing. Choose the app again to resume.'));
     } else {
-      badge.textContent = 'Disconnected';
-      badge.className   = 'badge';
+      const why = !online ? 'The bot is not online.' : !src?.pid ? 'Choose an app first.' : !ch ? 'Choose a channel first.' : null;
+      fill(go, 
+        h('button', { class: 'btn primary', type: 'button', disabled: busy || !!why,
+          onclick: e => run(e.currentTarget, () => api('/join', { channelId: (chosenChannel || S.defaultChannel)?.id })) },
+          busy ? 'Connecting…' : 'Go live'),
+        why && h('span', { class: 'hint' }, why));
+    }
+  }
+
+  // health
+  const hl = $('health');
+  if (S.health) {
+    fill(hl, 
+      h('span', {}, h('b', {}, fmtUptime(S.health.uptimeMs)), 'on air'),
+      h('span', {}, h('b', {}, S.health.bufferedMs + ' ms'), 'buffered'),
+      h('span', {}, h('b', {}, (S.health.droppedMs / 1000).toFixed(1) + ' s'), 'skipped to stay live'));
+  } else fill(hl, );
+}
+
+// ── Meter ───────────────────────────────────────────────────────────────────
+const DB_FLOOR = -48;
+function dbToPct(db) { return Math.max(0, Math.min(100, (db - DB_FLOOR) / -DB_FLOOR * 100)); }
+function ampToPct(a) { return a <= 0 ? 0 : dbToPct(20 * Math.log10(a)); }
+
+const meter = { l: 0, r: 0, tl: 0, tr: 0, hl: 0, hr: 0, hlAt: 0, hrAt: 0 };
+function onLevels(m) { meter.tl = ampToPct(m.l); meter.tr = ampToPct(m.r); }
+function animateMeter(now) {
+  requestAnimationFrame(animateMeter);
+  if (view !== 'desk' || !$('fill-l')) return;
+  if (S?.session !== 'streaming') { meter.tl = meter.tr = 0; }
+  for (const ch of ['l', 'r']) {
+    const target = meter['t' + ch];
+    // fast attack, slower release
+    meter[ch] = target > meter[ch] ? target : Math.max(target, meter[ch] - 1.6);
+    if (meter[ch] >= meter['h' + ch]) { meter['h' + ch] = meter[ch]; meter['h' + ch + 'At'] = now; }
+    else if (now - meter['h' + ch + 'At'] > 900) meter['h' + ch] = Math.max(0, meter['h' + ch] - 0.8);
+    $('fill-' + ch).style.clipPath = `inset(0 ${100 - meter[ch]}% 0 0)`;
+    const hold = $('hold-' + ch);
+    hold.style.left = `calc(${meter['h' + ch]}% - 2px)`;
+    hold.style.opacity = meter['h' + ch] > 1 ? .85 : 0;
+  }
+}
+requestAnimationFrame(animateMeter);
+
+// ── Sheets ──────────────────────────────────────────────────────────────────
+let closeSheet = null;
+function openSheet(title, { tools, body, footer, onClose, wide }) {
+  closeSheet?.();
+  const scrim = h('div', { class: 'scrim', onclick: e => { if (e.target === scrim) close(); } },
+    h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      h('header', {}, h('h2', {}, title), h('button', { class: 'btn quiet', type: 'button', onclick: () => close(), 'aria-label': 'Close' }, 'Close')),
+      tools && h('div', { class: 'tools' }, tools),
+      h('div', { class: 'body' }, body),
+      footer && h('footer', {}, footer)));
+  const prevFocus = document.activeElement;
+  function close() {
+    if (!scrim.isConnected) return;
+    scrim.remove();
+    closeSheet = null;
+    onClose?.();
+    prevFocus?.focus?.();
+  }
+  closeSheet = close;
+  $('layer').append(scrim);
+  return close;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && closeSheet) closeSheet(); });
+
+// Source picker: apps with windows first (grouped by exe), then background.
+async function openSourcePicker({ onPicked } = {}) {
+  const search = h('input', { class: 'search', placeholder: 'Search apps', 'aria-label': 'Search apps', autocomplete: 'off' });
+  const list = h('div', {}, h('div', { class: 'empty-state' }, 'Looking for running apps…'));
+  let showBackground = false;
+  let procs = [];
+  let armed = false;
+
+  const clickBox = h('div', { class: 'clickpick' },
+    h('span', { html: ICON.cursor }),
+    h('span', { style: 'flex:1' }, 'Or click the app’s window to pick it.'),
+    h('button', { class: 'btn', type: 'button', onclick: async e => {
+      const btn = e.currentTarget;
+      armed = true;
+      clickBox.classList.add('armed');
+      btn.disabled = true;
+      btn.textContent = 'Waiting for a click…';
+      try {
+        const p = await api('/pick-window', {});
+        if (armed) await choose(p.pid, p.name, p.title);
+      } catch (err) { toast(err.message, true); }
+      finally { armed = false; clickBox.classList.remove('armed'); btn.disabled = false; btn.textContent = 'Click a window'; }
+    } }, 'Click a window'));
+
+  const close = openSheet('Choose an app', {
+    tools: search,
+    body: [clickBox, list],
+    onClose: () => { armed = false; },
+  });
+  search.focus();
+
+  async function choose(pid, name, title) {
+    close();
+    if (onPicked) return onPicked({ pid, name, title });
+    await run(null, () => api('/source', { pid, name, title }));
+    refresh();
+  }
+
+  function render() {
+    const q = search.value.trim().toLowerCase();
+    const match = p => !q || p.name.toLowerCase().includes(q) || p.title.toLowerCase().includes(q);
+    const currentPid = S?.source?.pid;
+
+    const windowed = procs.filter(p => p.title && match(p));
+    const byExe = new Map();
+    for (const p of windowed) { if (!byExe.has(p.name)) byExe.set(p.name, []); byExe.get(p.name).push(p); }
+    const groups = [...byExe.entries()].sort((a, b) =>
+      (b[1].some(p => p.pid === currentPid) - a[1].some(p => p.pid === currentPid)) || a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
+
+    const row = (p, label, sub, withIcon) => h('button', {
+      class: 'row' + (p.pid === currentPid ? ' on' : ''), type: 'button',
+      onclick: () => choose(p.pid, p.name, p.title) },
+      withIcon && appIcon(p.name, label, true),
+      h('div', { class: 'main' }, h('div', { class: 't' }, label), sub && h('div', { class: 's' }, sub)),
+      p.pid === currentPid && h('span', { class: 'tag ok' }, 'Current'));
+
+    const out = [];
+    if (groups.length) out.push(h('div', { class: 'group-h' }, 'Apps with a window'));
+    for (const [exe, ps] of groups) {
+      if (ps.length === 1) out.push(row(ps[0], ps[0].title, exe + '.exe', true));
+      else out.push(
+        h('div', { class: 'row', style: 'cursor:default' }, appIcon(exe, exe, true), h('div', { class: 'main' }, h('div', { class: 't' }, exe + '.exe'), h('div', { class: 's' }, `${ps.length} windows`))),
+        h('div', { class: 'sub-rows' }, ps.map(p => row(p, p.title, `process ${p.pid}`, false))));
     }
 
-    const srcEl = document.getElementById('st-source');
-    srcEl.textContent = s.source ?? 'None selected';
-    srcEl.className   = 'value' + (s.source ? '' : ' none');
+    const bg = procs.filter(p => !p.title && match(p));
+    if (showBackground || q) {
+      const bgByExe = new Map();
+      for (const p of bg) { if (!bgByExe.has(p.name)) bgByExe.set(p.name, []); bgByExe.get(p.name).push(p); }
+      if (bgByExe.size) out.push(h('div', { class: 'group-h' }, 'Background processes'));
+      for (const [exe, ps] of [...bgByExe.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }))) {
+        if (ps.length === 1) out.push(row(ps[0], exe, `process ${ps[0].pid}`, true));
+        else {
+          const sub = h('div', { class: 'sub-rows', hidden: true }, ps.map(p => row(p, `process ${p.pid}`, null, false)));
+          out.push(h('button', { class: 'row', type: 'button', onclick: () => sub.hidden = !sub.hidden },
+            appIcon(exe, exe, true), h('div', { class: 'main' }, h('div', { class: 't' }, exe), h('div', { class: 's' }, `${ps.length} processes`))), sub);
+        }
+      }
+    }
+    if (!q && !showBackground && bg.length) {
+      out.push(h('div', { style: 'padding:14px 8px' }, h('button', { class: 'btn quiet', type: 'button', onclick: () => { showBackground = true; render(); } },
+        `Show ${bg.length} background processes`)));
+    }
+    if (!out.length) out.push(h('div', { class: 'empty-state' }, q ? `No running app matches “${search.value}”.` : 'No apps found.'));
+    fill(list, ...out);
+  }
 
-    const chEl = document.getElementById('st-channel');
-    chEl.textContent = s.channelName ?? '—';
-    chEl.className   = 'value' + (s.channelName ? '' : ' none');
+  search.addEventListener('input', render);
+  try {
+    procs = await api('/processes');
+    render();
+    const names = [...new Set(procs.filter(p => p.title).map(p => p.name))];
+    if (await loadIcons(names)) render();
+  } catch (e) {
+    fill(list, h('div', { class: 'empty-state err-line' }, e.message));
+  }
+}
 
-    document.getElementById('st-dot').className       = 'dot' + (s.streaming ? ' on' : '');
-    document.getElementById('st-streaming').textContent = s.streaming ? 'Streaming' : 'Idle';
+async function openChannelPicker() {
+  const list = h('div', {}, h('div', { class: 'empty-state' }, 'Loading channels…'));
+  const close = openSheet('Choose a voice channel', { body: list });
+  try {
+    const guilds = await api('/channels');
+    const current = (S.channel || chosenChannel || S.defaultChannel)?.id;
+    const out = [];
+    for (const g of guilds) {
+      out.push(h('div', { class: 'group-h' }, g.icon && h('img', { class: 'guildicon', src: g.icon, alt: '' }), g.name));
+      if (!g.channels.length) out.push(h('div', { class: 'row', style: 'cursor:default;color:var(--muted)' }, 'No voice channels'));
+      for (const c of g.channels) {
+        out.push(h('button', {
+          class: 'row' + (c.id === current ? ' on' : ''), type: 'button', disabled: !c.canJoin,
+          onclick: async () => {
+            close();
+            if (S.channel) {             // already live: move there now
+              await run(null, () => api('/join', { channelId: c.id }));
+            } else {
+              chosenChannel = c.id === S.defaultChannel?.id ? null : c;
+              lastChanKey = ''; lastGoKey = '';
+              renderDesk();
+            }
+          } },
+          h('div', { class: 'changlyph', html: c.canJoin ? ICON.speaker : ICON.lock }),
+          h('div', { class: 'main' }, h('div', { class: 't' }, c.name),
+            h('div', { class: 's' }, !c.canJoin ? 'The bot needs Connect and Speak permission here'
+              : c.members.length ? c.members.slice(0, 4).join(', ') + (c.members.length > 4 ? ` and ${c.members.length - 4} more` : '') : 'Empty')),
+          c.isDefault && h('span', { class: 'tag' }, 'Default'),
+          c.id === S.channel?.id && h('span', { class: 'tag ok' }, 'Live here')));
+      }
+    }
+    fill(list, ...(out.length ? out : [h('div', { class: 'empty-state' }, 'The bot is not in any server yet. Open Settings to get its invite link.')]));
+  } catch (e) {
+    fill(list, h('div', { class: 'empty-state err-line' }, e.message));
+  }
+}
 
-    currentPid = s.pid;
+// ── Settings ────────────────────────────────────────────────────────────────
+async function openSettings() {
+  let settings, appInfo = null;
+  try { settings = await api('/settings'); } catch (e) { return toast(e.message, true); }
 
-    // Highlight active process in list if picker is open
-    document.querySelectorAll('.process-item').forEach(el => {
-      el.classList.toggle('active', Number(el.dataset.pid) === currentPid);
+  const tokenIn  = h('input', { class: 'input', type: 'password', placeholder: 'Paste a new bot token', autocomplete: 'off', 'aria-label': 'New bot token' });
+  const tokenMsg = h('div', { class: settings.hasToken ? 'ok-line' : 'err-line' },
+    settings.hasToken ? 'A token is saved, encrypted for this Windows account.' : 'No usable token is saved.');
+  const guildSel = h('select', { class: 'input', id: 'set-guild' }, h('option', {}, 'Loading…'));
+  const chanSel  = h('select', { class: 'input', id: 'set-chan' });
+  const anyAdmin = h('input', { type: 'radio', name: 'who', value: 'admins' });
+  const onlyIds  = h('input', { type: 'radio', name: 'who', value: 'ids' });
+  const idsIn    = h('textarea', { class: 'input', placeholder: 'One Discord user ID per line', 'aria-label': 'Allowed user IDs' });
+  const footMsg  = h('span', { class: 'msg' });
+  (settings.ownerIds.length ? onlyIds : anyAdmin).checked = true;
+  idsIn.value = settings.ownerIds.join('\n');
+  const syncIds = () => { idsIn.disabled = !onlyIds.checked; };
+  anyAdmin.addEventListener('change', syncIds); onlyIds.addEventListener('change', syncIds); syncIds();
+
+  const inviteBox = h('p', {});
+
+  async function loadGuilds(selectId) {
+    try {
+      appInfo = await api('/setup/guilds', {});
+      fill(guildSel, ...appInfo.guilds.map(g => h('option', { value: g.id }, g.name)));
+      if (!appInfo.guilds.length) fill(guildSel, h('option', { value: '' }, 'The bot is not in any server'));
+      guildSel.value = selectId && appInfo.guilds.some(g => g.id === selectId) ? selectId : (appInfo.guilds[0]?.id ?? '');
+      fill(inviteBox, 'Add the bot to another server with its ', h('a', { href: appInfo.inviteUrl, target: '_blank', rel: 'noopener' }, 'invite link'), '.');
+      await loadChannels(settings.channelId);
+    } catch (e) {
+      fill(guildSel, h('option', { value: '' }, e.message));
+    }
+  }
+  async function loadChannels(selectId) {
+    fill(chanSel, h('option', {}, 'Loading…'));
+    if (!guildSel.value) return fill(chanSel, );
+    try {
+      const chans = await api('/setup/channels', { guildId: guildSel.value });
+      fill(chanSel, ...chans.map(c => h('option', { value: c.id }, c.name)));
+      if (selectId && chans.some(c => c.id === selectId)) chanSel.value = selectId;
+    } catch (e) { fill(chanSel, h('option', { value: '' }, e.message)); }
+  }
+  guildSel.addEventListener('change', () => loadChannels());
+
+  const checkBtn = h('button', { class: 'btn', type: 'button', onclick: async e => {
+    const r = await run(e.currentTarget, () => api('/setup/token', { token: tokenIn.value }));
+    if (r) {
+      tokenIn.value = '';
+      tokenMsg.className = 'ok-line';
+      tokenMsg.textContent = `Token works for ${r.appName}. It is used once you save.`;
+      await loadGuilds(settings.guildId);
+    }
+  } }, 'Check token');
+
+  const saveBtn = h('button', { class: 'btn primary', type: 'button', onclick: async e => {
+    const body = { ownerIds: onlyIds.checked ? idsIn.value.split(/[\s,]+/).filter(Boolean) : [] };
+    if (guildSel.value) body.guildId = guildSel.value;
+    if (chanSel.value) body.channelId = chanSel.value;
+    if (onlyIds.checked && !body.ownerIds.length) return toast('Add at least one user ID, or allow all administrators.', true);
+    const r = await run(e.currentTarget, () => api('/settings', body));
+    if (r) { chosenChannel = null; lastChanKey = ''; close(); refresh(); }
+  } }, 'Save changes');
+
+  const close = openSheet('Settings', {
+    body: [
+      h('div', { class: 'field' },
+        h('label', { for: 'set-guild' }, 'Default server'),
+        guildSel),
+      h('div', { class: 'field' },
+        h('label', { for: 'set-chan' }, 'Default voice channel'),
+        h('p', {}, 'Used by Go live and by /join when the person using it is not in a voice channel.'),
+        chanSel),
+      h('div', { class: 'field' },
+        h('div', { class: 'lbl' }, 'Who can control the bot from Discord'),
+        h('label', { class: 'radio' }, anyAdmin, h('span', {}, 'Anyone with Administrator permission in the server')),
+        h('label', { class: 'radio' }, onlyIds, h('span', {}, 'Only these people')),
+        idsIn,
+        h('p', { style: 'margin-top:6px' }, 'Find an ID by turning on Developer Mode in Discord, then right-click a person and choose Copy User ID. Changing this restarts the bot, which stops any stream.')),
+      h('div', { class: 'field' },
+        h('div', { class: 'lbl' }, 'Bot token'),
+        tokenMsg,
+        h('p', { style: 'margin-top:6px' }, 'Replace it if you reset the token in the ', h('a', { href: 'https://discord.com/developers/applications', target: '_blank', rel: 'noopener' }, 'Discord Developer Portal'), '. Saving a new token restarts the bot.'),
+        h('div', { class: 'inline' }, tokenIn, checkBtn)),
+      h('div', { class: 'field' },
+        h('div', { class: 'lbl' }, 'Slash commands'),
+        h('p', {}, 'If /join, /leave, /source or /status are missing in Discord, register them again.'),
+        h('button', { class: 'btn', type: 'button', onclick: e => run(e.currentTarget, () => api('/commands', {})) }, 'Register slash commands'),
+        inviteBox),
+    ],
+    footer: [footMsg, h('button', { class: 'btn quiet', type: 'button', onclick: () => close() }, 'Cancel'), saveBtn],
+    onClose: () => api('/setup/cancel', {}).catch(() => {}),
+  });
+
+  if (settings.hasToken) loadGuilds(settings.guildId);
+  else fill(guildSel, h('option', { value: '' }, 'Check a token first'));
+}
+
+// ── First-time setup ────────────────────────────────────────────────────────
+const setup = { step: 0, app: null, guild: null, channel: null, source: null, channels: null, error: null };
+
+function buildSetup() {
+  view = 'setup';
+  renderSetup();
+}
+
+function renderSetup() {
+  const st = setup;
+  const stepEl = (i, title, summary, content) => h('li', {
+    class: 'step ' + (i < st.step ? 'done' : i === st.step ? 'current' : 'todo') },
+    h('h3', {}, title),
+    i < st.step && summary && h('div', { class: 'summary' }, summary),
+    i === st.step && h('div', { class: 'content' }, content));
+
+  const tokenIn = h('input', { class: 'input', type: 'password', placeholder: 'Bot token', autocomplete: 'off', 'aria-label': 'Bot token' });
+  const tokenStep = [
+    h('p', {}, 'In the ', h('a', { href: 'https://discord.com/developers/applications', target: '_blank', rel: 'noopener' }, 'Discord Developer Portal'),
+      ', create an application, open Bot, and choose Reset Token. Paste the token here. It is stored encrypted and only works for this Windows account.'),
+    h('form', { class: 'inline', onsubmit: async e => {
+      e.preventDefault();
+      const btn = e.currentTarget.querySelector('button');
+      const r = await run(btn, () => api('/setup/token', { token: tokenIn.value }));
+      if (r) { st.app = r; st.step = 1; renderSetup(); }
+    } }, tokenIn, h('button', { class: 'btn primary', type: 'submit' }, 'Check token')),
+  ];
+
+  const guildStep = st.app && (st.app.guilds.length
+    ? [h('p', {}, 'Which server should the bot stream into?'),
+       h('div', { class: 'choice-list' }, st.app.guilds.map(g => h('button', { class: 'row', type: 'button', onclick: async () => {
+         st.guild = g; st.channels = null; st.step = 2; renderSetup();
+         try { st.channels = await api('/setup/channels', { guildId: g.id }); } catch (e) { toast(e.message, true); st.channels = []; }
+         renderSetup();
+       } }, g.icon ? h('img', { class: 'appicon sm', src: g.icon, alt: '' }) : appIcon('', g.name, true), h('div', { class: 'main' }, h('div', { class: 't' }, g.name))))),
+       h('p', {}, 'Server missing? ', h('a', { href: st.app.inviteUrl, target: '_blank', rel: 'noopener' }, 'Invite the bot'), ', then ',
+         h('a', { href: '#', onclick: async e => { e.preventDefault(); const r = await run(null, () => api('/setup/guilds', {})); if (r) { st.app = r; renderSetup(); } } }, 'check again'), '.')]
+    : [h('p', {}, `${st.app.appName} is not in a server yet. Invite it with Connect and Speak permission, then come back here.`),
+       h('div', { class: 'inline' },
+         h('a', { class: 'btn primary', href: st.app.inviteUrl, target: '_blank', rel: 'noopener' }, 'Invite the bot'),
+         h('button', { class: 'btn', type: 'button', onclick: async e => { const r = await run(e.currentTarget, () => api('/setup/guilds', {})); if (r) { st.app = r; renderSetup(); } } }, 'Check again'))]);
+
+  const chanStep = st.channels == null
+    ? [h('p', {}, 'Loading voice channels…')]
+    : st.channels.length
+      ? [h('p', {}, 'This is the default channel. You can pick any other channel each time you go live.'),
+         h('div', { class: 'choice-list' }, st.channels.map(c => h('button', { class: 'row', type: 'button', onclick: () => { st.channel = c; st.step = 3; renderSetup(); } },
+           h('div', { class: 'changlyph', html: ICON.speaker }), h('div', { class: 'main' }, h('div', { class: 't' }, c.name)))))]
+      : [h('p', {}, 'That server has no voice channels the bot can see. Create one, or pick another server.'),
+         h('button', { class: 'btn', type: 'button', onclick: () => { st.step = 1; renderSetup(); } }, 'Pick another server')];
+
+  const finish = async btn => {
+    const r = await run(btn, async () => {
+      if (st.source) await api('/source', st.source);
+      return api('/settings', { guildId: st.guild.id, channelId: st.channel.id });
     });
-  }
+    if (r) { setup.step = 0; buildDesk(); refresh(); }
+  };
+  const appStep = [
+    h('p', {}, 'Pick the app whose sound you want to stream. You can change it any time.'),
+    st.source && h('div', { class: 'choice-list' }, h('div', { class: 'row on', style: 'cursor:default' }, appIcon(st.source.name, st.source.title, true),
+      h('div', { class: 'main' }, h('div', { class: 't' }, st.source.title || st.source.name), h('div', { class: 's' }, st.source.name + '.exe')))),
+    h('div', { class: 'inline' },
+      h('button', { class: 'btn', type: 'button', onclick: () => openSourcePicker({ onPicked: p => { st.source = p; loadIcons([p.name]).then(renderSetup); renderSetup(); } }) }, st.source ? 'Choose another app' : 'Choose app'),
+      h('button', { class: 'btn primary', type: 'button', onclick: e => finish(e.currentTarget) }, st.source ? 'Finish setup' : 'Skip and finish')),
+  ];
 
-  // ── Log ───────────────────────────────────────────────────────────────────
-  function addLog(level, text) {
-    const el  = document.createElement('div');
-    const ts  = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  fill($('main'), h('div', { class: 'setup' },
+    h('h1', {}, 'Stream one app’s sound into Discord'),
+    h('p', {}, 'Four steps connect your bot. After that, this window is where you choose the app and channel and go live.'),
+    h('ol', { class: 'steps' },
+      stepEl(0, 'Connect your bot', st.app && `Connected as ${st.app.appName}`, tokenStep),
+      stepEl(1, 'Choose a server', st.guild?.name, guildStep),
+      stepEl(2, 'Choose a default voice channel', st.channel?.name, chanStep),
+      stepEl(3, 'Choose an app', null, appStep))));
 
-    // Dim noisy pipeline diagnostics
-    const cls = level === 'error' ? 'error'
-              : level === 'warn'  ? 'warn'
-              : text.startsWith('[pipeline]') ? 'dim'
-              : 'info';
+  if (st.step === 0) tokenIn.focus();
+  if (S) renderBar();
+}
 
-    el.className = 'log-entry ' + cls;
-    el.innerHTML = `<span class="log-ts">${ts}</span><span class="log-text">${esc(text)}</span>`;
+// ── Status + log ────────────────────────────────────────────────────────────
+function applyStatus(s) {
+  S = s;
+  const needsSetup = s.bot.phase === 'setup';
+  if (needsSetup && view !== 'setup') buildSetup();
+  if (!needsSetup && view !== 'desk' && setup.step === 0) { buildDesk(); lastSrcKey = lastChanKey = lastGoKey = ''; }
+  renderBar();
+  if (view === 'desk') renderDesk();
+}
 
-    const log = document.getElementById('log');
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    log.appendChild(el);
-    if (atBottom) log.scrollTop = log.scrollHeight;
+async function refresh() {
+  try { applyStatus(await api('/status')); } catch (e) { toast(e.message, true); }
+}
 
-    // Cap at 1000 entries
-    while (log.children.length > 1000) log.removeChild(log.firstChild);
-  }
+function addLog(level, text, ts) {
+  const log = $('log');
+  const cls = level === 'error' ? 'error' : level === 'warn' ? 'warn' : /^\[(pipeline|voice)\]/.test(text) ? 'dim' : '';
+  const time = new Date(ts || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.append(h('div', { class: cls }, h('time', {}, time), h('span', {}, text)));
+  while (log.children.length > 600) log.firstChild.remove();
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  if (cls !== 'dim') { const last = $('log-last'); last.textContent = text; last.className = 'last ' + cls; }
+}
 
-  function clearLog() {
-    document.getElementById('log').innerHTML = '';
-  }
+let stopped = false;
+function connect() {
+  if (stopped) return;
+  const ws = new WebSocket(`ws://${location.host}/?key=${encodeURIComponent(KEY)}`);
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'status') applyStatus(m);
+    else if (m.type === 'levels') onLevels(m);
+    else if (m.type === 'log') addLog(m.level, m.text, m.ts);
+    else if (m.type === 'backlog') { fill($('log'), ); m.entries.forEach(x => addLog(x.level, x.text, x.ts)); }
+    else if (m.type === 'shutdown') showClosed();
+  };
+  ws.onclose = () => {
+    if (stopped) return;
+    $('bot-sub').textContent = 'Lost contact with the bot. Reconnecting…';
+    $('bot-sub').className = 'err';
+    setTimeout(connect, 2000);
+  };
+}
 
-  // ── Actions ───────────────────────────────────────────────────────────────
-  async function doJoin() {
-    setWorking('btn-join', true);
-    try {
-      const r = await post('/api/join', {});
-      if (r.error) addLog('error', r.error);
-      else         addLog('info', r.message);
-    } catch (e) {
-      addLog('error', e.message);
-    } finally {
-      setWorking('btn-join', false);
-    }
-  }
+function showClosed() {
+  stopped = true;
+  closeSheet?.();
+  document.body.replaceChildren(h('div', { class: 'closed' }, h('div', {},
+    h('h1', {}, 'The bot has stopped'),
+    h('p', {}, 'You can close this window. Start the bot again with start.bat.'))));
+}
 
-  async function doLeave() {
-    setWorking('btn-leave', true);
-    try {
-      const r = await post('/api/leave', {});
-      if (r.error) addLog('error', r.error);
-      else         addLog('info', r.message);
-    } catch (e) {
-      addLog('error', e.message);
-    } finally {
-      setWorking('btn-leave', false);
-    }
-  }
+$('btn-settings').addEventListener('click', openSettings);
+$('btn-quit').addEventListener('click', async () => {
+  const live = S?.session === 'streaming';
+  if (!confirm(live ? 'Stop streaming and quit the bot?' : 'Quit the bot?')) return;
+  try { await api('/shutdown', {}); } catch { /* it is going away */ }
+  showClosed();
+});
 
-  async function selectProcess(pid, name, title) {
-    closePicker();
-    addLog('info', `[ui] Setting source: ${title || name} (PID ${pid})…`);
-    try {
-      const r = await post('/api/source', { pid, name, title });
-      if (r.error) addLog('error', r.error);
-      else         addLog('info', r.message);
-    } catch (e) {
-      addLog('error', e.message);
-    }
-  }
-
-  // ── Source picker ─────────────────────────────────────────────────────────
-  async function openPicker() {
-    document.getElementById('modal-backdrop').classList.add('open');
-    document.getElementById('search-input').value = '';
-    document.getElementById('process-list').innerHTML =
-      '<div class="modal-empty">Loading processes…</div>';
-
-    try {
-      const r = await fetch('/api/processes', { headers: authHeaders() });
-      allProcs = await r.json();
-      renderProcs(allProcs);
-      document.getElementById('search-input').focus();
-    } catch (e) {
-      document.getElementById('process-list').innerHTML =
-        `<div class="modal-empty" style="color:var(--log-error)">${esc(e.message)}</div>`;
-    }
-  }
-
-  function closePicker() {
-    document.getElementById('modal-backdrop').classList.remove('open');
-  }
-
-  function renderProcs(list) {
-    if (!list.length) {
-      document.getElementById('process-list').innerHTML =
-        '<div class="modal-empty">No processes found.</div>';
-      return;
-    }
-    document.getElementById('process-list').innerHTML = list.map(p => `
-      <div class="process-item${p.pid === currentPid ? ' active' : ''}"
-           data-pid="${p.pid}" data-name="${esc(p.name)}" data-title="${esc(p.title ?? '')}">
-        <div>
-          <div class="process-name">${esc(p.title || p.name)}</div>
-          ${p.title ? `<div class="process-exe">${esc(p.name)}</div>` : ''}
-        </div>
-        <div class="process-pid">PID ${p.pid}</div>
-      </div>`).join('');
-  }
-
-  // Event delegation for process list clicks
-  document.getElementById('process-list').addEventListener('click', e => {
-    const item = e.target.closest('.process-item');
-    if (!item) return;
-    selectProcess(Number(item.dataset.pid), item.dataset.name, item.dataset.title);
-  });
-
-  // Filter on search input
-  document.getElementById('search-input').addEventListener('input', e => {
-    const q = e.target.value.toLowerCase();
-    renderProcs(q
-      ? allProcs.filter(p =>
-          p.name.toLowerCase().includes(q) ||
-          (p.title ?? '').toLowerCase().includes(q))
-      : allProcs);
-  });
-
-  // Close on backdrop click
-  document.getElementById('modal-backdrop').addEventListener('click', e => {
-    if (e.target === document.getElementById('modal-backdrop')) closePicker();
-  });
-
-  // Close on Escape
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closePicker();
-  });
-
-  // ── Helpers ───────────────────────────────────────────────────────────────
-  function setWorking(id, on) {
-    document.getElementById(id).disabled = on;
-  }
-
-  async function post(url, body) {
-    const r = await fetch(url, {
-      method:  'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body:    JSON.stringify(body),
-    });
-    return r.json();
-  }
-
-  function esc(s) {
-    return String(s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  // ── Boot ──────────────────────────────────────────────────────────────────
-  if (!KEY) {
-    addLog('error', '[ui] No access key — open the web UI via the exact URL printed in the bot console.');
-  } else {
-    fetch('/api/status', { headers: authHeaders() }).then(r => r.json()).then(applyStatus).catch(() => {});
-    connect();
-  }
+// ── Boot ────────────────────────────────────────────────────────────────────
+if (!KEY) {
+  fill($('main'), h('div', { class: 'closed' }, h('div', {},
+    h('h1', {}, 'Open this window from the bot'),
+    h('p', {}, 'Start the bot with start.bat. It opens this window with the access key it needs.'))));
+  $('bot-sub').textContent = 'No access key';
+} else {
+  refresh();
+  connect();
+}
 </script>
 </body>
 </html>

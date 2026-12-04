@@ -6,20 +6,20 @@ const http       = require('http');
 const path       = require('path');
 const crypto     = require('crypto');
 const { state }  = require('../bot/client');
-const { listProcesses } = require('../audio/capture');
-const { loadConfig }    = require('../config/config');
-const { setBotClient, joinChannel, leaveChannel, setSource } = require('./actions');
+const { readLevels } = require('../audio/pipeline');
+const actions    = require('./actions');
+const { getIcons } = require('./icons');
 
 const PORT = Number(process.env.UI_PORT) || 3000;
 
 // ── Access control ───────────────────────────────────────────────────────────
-// The UI can drive the bot and mirror the console, so even though it only
-// binds to 127.0.0.1 it must not be reachable by arbitrary web pages (DNS
-// rebinding) or other local users' scripts. Three layers:
+// The UI can drive the bot, change its token and mirror the console, so even
+// though it only binds to 127.0.0.1 it must not be reachable by arbitrary web
+// pages (DNS rebinding) or other local users' scripts. Three layers:
 //   1. Host header must be a localhost form of our port (kills DNS rebinding).
 //   2. Origin header, when present, must match the same (kills CSRF).
 //   3. /api and the WebSocket require a per-launch bearer token that is only
-//      printed to the bot console as part of the UI URL.
+//      handed out in the UI URL (console + the app window the launcher opens).
 const AUTH_TOKEN = crypto.randomBytes(24).toString('base64url');
 
 const ALLOWED_HOSTS = new Set([
@@ -48,18 +48,15 @@ function tokenMatches(candidate) {
   return crypto.timingSafeEqual(a, b);
 }
 
-// Set of connected WebSocket clients
 const wsClients = new Set();
 
-// Saved reference so getStatus() can look up channel names
-let botClient = null;
-
 // ── Log interception ─────────────────────────────────────────────────────────
-// Capture every console.log / console.error from anywhere in the process and
-// forward it to connected browser tabs so the UI log stays live.
+// Mirror console output to connected windows, and keep a short backlog so a
+// window opened later still shows what happened at startup.
 const _log   = console.log.bind(console);
 const _error = console.error.bind(console);
 const _warn  = console.warn.bind(console);
+const backlog = [];
 
 function broadcast(msg) {
   const raw = JSON.stringify(msg);
@@ -68,76 +65,64 @@ function broadcast(msg) {
   }
 }
 
-function interceptConsole() {
-  console.log = (...args) => {
-    _log(...args);
-    broadcast({ type: 'log', level: 'info', text: args.map(String).join(' ') });
-  };
-  console.error = (...args) => {
-    _error(...args);
-    broadcast({ type: 'log', level: 'error', text: args.map(String).join(' ') });
-  };
-  console.warn = (...args) => {
-    _warn(...args);
-    broadcast({ type: 'log', level: 'warn', text: args.map(String).join(' ') });
-  };
+function pushLog(level, args) {
+  const entry = { type: 'log', level, ts: Date.now(), text: args.map(a => (a instanceof Error ? a.message : String(a))).join(' ') };
+  backlog.push(entry);
+  if (backlog.length > 300) backlog.shift();
+  broadcast(entry);
 }
 
-// ── Status helper ────────────────────────────────────────────────────────────
-function getStatus() {
-  let channelName = null;
-  if (state.connection && botClient) {
-    try {
-      const cfg   = loadConfig();
-      const guild = botClient.guilds.cache.get(cfg.guildId);
-      if (guild && state.connection.joinConfig) {
-        const ch = guild.channels.cache.get(state.connection.joinConfig.channelId);
-        channelName = ch?.name ?? null;
-      }
-    } catch (_) {}
-  }
-
-  return {
-    connected:   !!state.connection,
-    streaming:   state.player != null,
-    source:      state.targetName ?? (state.targetPid ? `PID ${state.targetPid}` : null),
-    pid:         state.targetPid ?? null,
-    channelName,
-  };
+function interceptConsole() {
+  console.log   = (...a) => { _log(...a);   pushLog('info',  a); };
+  console.error = (...a) => { _error(...a); pushLog('error', a); };
+  console.warn  = (...a) => { _warn(...a);  pushLog('warn',  a); };
 }
 
 function broadcastStatus() {
   if (wsClients.size === 0) return;
-  broadcast({ type: 'status', ...getStatus() });
+  broadcast({ type: 'status', ...actions.getStatus() });
 }
 
+// Wrap an async handler: JSON result, errors as 400 with a readable message.
+const handle = fn => async (req, res) => {
+  try {
+    const result = await fn(req);
+    broadcastStatus();
+    res.json(result ?? { ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+};
+
 // ── Server setup ─────────────────────────────────────────────────────────────
-function startUiServer(client) {
-  botClient = client;
-  setBotClient(client);
+/**
+ * Start the UI server. Resolves with the full UI URL (including the key)
+ * once listening, or null if the port is taken.
+ */
+function startUiServer({ onShutdown } = {}) {
   interceptConsole();
 
   const app    = express();
   const server = http.createServer(app);
   const wss    = new WebSocketServer({ noServer: true });
 
-  // Host/Origin validation on everything, including static files.
+  app.disable('x-powered-by');
   app.use((req, res, next) => {
     if (!hostAllowed(req.headers.host)) return res.status(403).send('Forbidden');
     if (req.headers.origin && !originAllowed(req.headers.origin))
       return res.status(403).send('Forbidden');
+    res.set('Cache-Control', 'no-store');
     next();
   });
 
-  app.use(express.json());
+  app.use(express.json({ limit: '16kb' }));
 
-  // Bearer token on the whole API.
   app.use('/api', (req, res, next) => {
     const auth   = req.headers.authorization ?? '';
     const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
     if (!tokenMatches(bearer)) {
       return res.status(401).json({
-        error: 'Unauthorized — open the web UI via the exact URL printed in the bot console.',
+        error: 'This window has an expired key. Close it and start the bot again.',
       });
     }
     next();
@@ -145,54 +130,35 @@ function startUiServer(client) {
 
   app.use(express.static(path.join(__dirname, 'public')));
 
-  // ── REST API ────────────────────────────────────────────────────────────────
+  // ── Read ────────────────────────────────────────────────────────────────────
+  app.get('/api/status',   handle(() => actions.getStatus()));
+  app.get('/api/settings', handle(() => actions.getSettings()));
+  app.get('/api/channels', handle(() => actions.listVoiceChannels()));
+  app.get('/api/processes', handle(() => actions.processes()));
+  app.post('/api/icons', handle(req => getIcons(Array.isArray(req.body?.names) ? req.body.names.slice(0, 200) : [])));
 
-  app.get('/api/status', (_req, res) => {
-    res.json(getStatus());
-  });
-
-  app.get('/api/processes', async (_req, res) => {
-    try {
-      const list = await listProcesses();
-      // Windowed processes (those with a title) first
-      const windowed = list.filter(p => p.title);
-      const headless = list.filter(p => !p.title);
-      res.json([...windowed, ...headless]);
-    } catch (err) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/join', async (_req, res) => {
-    try {
-      const message = await joinChannel();
-      broadcastStatus();
-      res.json({ ok: true, message });
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/leave', async (_req, res) => {
-    try {
-      const message = await leaveChannel();
-      broadcastStatus();
-      res.json({ ok: true, message });
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/source', async (req, res) => {
+  // ── Streaming ───────────────────────────────────────────────────────────────
+  app.post('/api/join',   handle(async req => ({ message: await actions.joinChannel(req.body?.channelId) })));
+  app.post('/api/leave',  handle(async () => ({ message: await actions.leaveChannel() })));
+  app.post('/api/source', handle(async req => {
     const { pid, name, title } = req.body ?? {};
-    if (!pid) return res.status(400).json({ error: 'pid is required' });
-    try {
-      const message = await setSource(Number(pid), name, title);
-      broadcastStatus();
-      res.json({ ok: true, message });
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
+    return { message: await actions.setSource(Number(pid), String(name ?? ''), String(title ?? '')) };
+  }));
+  app.post('/api/pick-window', handle(() => actions.pickByClick()));
+  app.post('/api/volume', handle(req => ({ volume: actions.setVolume(req.body?.volume) })));
+
+  // ── Setup + settings ────────────────────────────────────────────────────────
+  app.post('/api/setup/token',    handle(req => actions.checkToken(req.body?.token)));
+  app.post('/api/setup/guilds',   handle(() => actions.refreshGuilds()));
+  app.post('/api/setup/channels', handle(req => actions.setupChannels(String(req.body?.guildId ?? ''))));
+  app.post('/api/setup/cancel',   handle(() => { actions.cancelPendingToken(); }));
+  app.post('/api/settings',       handle(req => actions.saveSettings(req.body ?? {})));
+  app.post('/api/commands',       handle(async () => ({ message: await actions.redeployCommands() })));
+
+  app.post('/api/shutdown', (_req, res) => {
+    res.json({ ok: true });
+    broadcast({ type: 'shutdown' });
+    setTimeout(() => onShutdown?.('UI'), 100);
   });
 
   // ── WebSocket (token + Host/Origin checked at upgrade) ─────────────────────
@@ -209,34 +175,44 @@ function startUiServer(client) {
       socket.destroy();
       return;
     }
-
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
   });
 
   wss.on('connection', ws => {
     wsClients.add(ws);
-    // Send current state immediately on connect
-    ws.send(JSON.stringify({ type: 'status', ...getStatus() }));
+    ws.send(JSON.stringify({ type: 'status', ...actions.getStatus() }));
+    ws.send(JSON.stringify({ type: 'backlog', entries: backlog }));
     ws.on('close', () => wsClients.delete(ws));
     ws.on('error', () => wsClients.delete(ws));
   });
 
-  // The UI is a convenience — it must never take the bot down with it.
-  server.on('error', err => {
-    if (err.code === 'EADDRINUSE') {
-      _warn(`[ui] Port ${PORT} is already in use — web UI disabled. ` +
-            'Set UI_PORT to use a different port.');
-    } else {
-      _error('[ui] Web UI failed to start:', err.message);
-    }
-  });
+  return new Promise(resolve => {
+    server.on('error', err => {
+      if (err.code === 'EADDRINUSE') {
+        _warn(`[ui] Port ${PORT} is already in use — app window disabled. ` +
+              'Set UI_PORT to use a different port.');
+      } else {
+        _error('[ui] Web UI failed to start:', err.message);
+      }
+      resolve(null);
+    });
 
-  server.listen(PORT, '127.0.0.1', () => {
-    // Push status updates every 2 s so Discord-command changes appear in the UI too
-    setInterval(broadcastStatus, 2000);
-    _log(`[ui] Web UI → http://localhost:${PORT}/?key=${AUTH_TOKEN}`);
-    _log('[ui] The key changes every launch — open the UI via that exact URL.');
+    server.listen(PORT, '127.0.0.1', () => {
+      // Status every second (covers Discord-command changes); meter at 15 Hz.
+      setInterval(broadcastStatus, 1000).unref();
+      setInterval(() => {
+        if (wsClients.size === 0) return;
+        if (!state.player) { readLevels(); return; }
+        const { l, r } = readLevels();
+        broadcast({ type: 'levels', l, r });
+      }, 66).unref();
+
+      const url = `http://localhost:${PORT}/?key=${AUTH_TOKEN}`;
+      _log(`[ui] App window → ${url}`);
+      _log('[ui] The key changes every launch.');
+      resolve(url);
+    });
   });
 }
 
-module.exports = { startUiServer, broadcastStatus, getStatus };
+module.exports = { startUiServer, broadcastStatus };

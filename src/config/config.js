@@ -6,7 +6,9 @@ const os   = require('os');
 const path = require('path');
 
 const HELPER = path.join(__dirname, '../../native/bin/AudioCapture.exe');
-const CONFIG_DIR  = path.join(os.homedir(), 'AppData', 'Roaming', 'DiscordAppAudioBot');
+// DAAB_CONFIG_DIR overrides the location (used for testing a clean setup).
+const CONFIG_DIR  = process.env.DAAB_CONFIG_DIR ||
+  path.join(os.homedir(), 'AppData', 'Roaming', 'DiscordAppAudioBot');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 
 // ─── Schema ──────────────────────────────────────────────────────────────────
@@ -15,8 +17,10 @@ const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 //   tokenEncrypted: string,   // DPAPI-encrypted bot token (base64)
 //   guildId: string,
 //   defaultVoiceChannelId: string,
-//   targetProcessName: string,  // e.g. "chrome.exe"
-//   targetPid: number | null    // resolved at runtime; not persisted
+//   applicationId: string,
+//   targetProcessName: string,  // e.g. "chrome"
+//   volume: number,             // stream gain in percent, 0–200 (default 100)
+//   ownerIds: string[]          // optional command allowlist
 // }
 
 function ensureConfigDir() {
@@ -63,6 +67,19 @@ function saveConfig(cfg) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf8');
 }
 
+// Shallow-merge `patch` into the saved config (creating it if needed).
+function updateConfig(patch) {
+  const cfg = configExists() ? loadConfig() : {};
+  Object.assign(cfg, patch);
+  saveConfig(cfg);
+  return cfg;
+}
+
+// True when a token is stored and decrypts for this Windows account.
+function hasUsableToken() {
+  try { return getToken().length > 0; } catch { return false; }
+}
+
 // Returns the bot token in plaintext (decrypts on each call — cheap via DPAPI).
 function getToken() {
   const cfg = loadConfig();
@@ -83,7 +100,10 @@ module.exports = {
   configExists,
   loadConfig,
   saveConfig,
+  updateConfig,
   getToken,
+  hasUsableToken,
   saveToken,
   CONFIG_FILE,
+  CONFIG_DIR,
 };
