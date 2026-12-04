@@ -13,8 +13,11 @@ if (os.platform() !== 'win32') {
 }
 
 const args = process.argv.slice(2);
+const selfTestArg = args.find(a => a === '--self-test' || a.startsWith('--self-test='));
 
-if (args.includes('--setup')) {
+if (selfTestArg) {
+  require('./selftest').runSelfTest(selfTestArg);
+} else if (args.includes('--setup')) {
   const { runWizard } = require('./wizard/wizard');
   runWizard().catch(err => {
     console.error('Wizard error:', err);

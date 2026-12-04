@@ -95,6 +95,7 @@ scripts/build-exe.js    resedit: icon + version info onto a node.exe copy, then
 ## Gotchas
 
 - **Never mute the source in the Windows mixer** to stop the host hearing it twice: process loopback captures after the mixer mute, so the stream goes silent. That's why "Silent on this PC" ducks to −80 dB and compensates. Windows persists per-app mixer levels, so a duck must always be restored.
+- **The bundle can silently miss modules loaded by computed `require(name)`** (invisible to esbuild). prism-media's encoder loader did this, so v2.0.0–v2.2.0 exes could not encode audio at all; build-exe.js now replaces `prism-media/src/util/loader.js` with literal requires. The build runs `<exe> --self-test` (src/selftest.js: real Opus encode, bitrate CTL, DAVE, AES-GCM, helper, window files) and deletes the exe on failure; sea-main.js skips the relaunch and old-build cleanup for it. Add a check there for any new runtime-loaded dependency. (@discordjs/voice's `import(sodium)` also fails in the exe; harmless, AES-256-GCM is used.)
 - `npm run build:exe` prints postject's "Relocation corrupted: BlockSize is out of bound" — harmless (resedit's .rsrc/.reloc layout confuses LIEF; reloc table verified identical to node.exe's). Not an error.
 - Minimise-to-tray finds the window by exact title: `WINDOW_TITLE` in ui/prefs.js must equal `<title>` in public/index.html.
 - The exe contains no personal data; scan `dist/` and the unpacked app (`%LOCALAPPDATA%\DiscordAppAudioBot\app\<hash>`) before publishing a release.

@@ -72,6 +72,9 @@ How it's made (`scripts/build-exe.js`, `scripts/sea-main.js`):
 2. The bundle, the window's `index.html`, the helper, the three `.node` addons and the license files are packed into one brotli archive (~1.5 MB).
 3. A copy of `node.exe` gets the app's icon and version info (`resedit`), so Explorer and Task Manager show "Discord App Audio Bot" instead of Node.js.
 4. The archive is embedded into it as a **Node single executable application** (postject), and the exe is patched to the Windows GUI subsystem so it shows no console.
+5. The finished exe runs `--self-test` (`src/selftest.js`): it encodes real Opus packets with the native encoder, checks the bitrate CTL, DAVE, AES-GCM, the helper and the window files. If anything fails, the build deletes the exe and fails. You can run it yourself: `DiscordAppAudioBot.exe --self-test=report.json` (exit code 0 = ok).
+
+Why the self-test exists: prism-media picks its Opus encoder with `require(name)` on a computed name, which esbuild can't see, so v2.0.0–v2.2.0 shipped without one. Those exes started, logged in and joined, but could not send a single packet. `build-exe.js` now replaces `prism-media/src/util/loader.js` with literal requires. Starting the window proves nothing about audio; the self-test does.
 
 postject prints `Relocation corrupted: BlockSize is out of bound`. It's harmless: resedit shrinks the resource section and moves `.reloc` up, a layout postject's PE parser misreads; the relocation table itself is byte-identical to `node.exe`'s.
 

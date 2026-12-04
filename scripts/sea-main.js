@@ -28,7 +28,11 @@ const BASE = path.join(process.env.LOCALAPPDATA || path.join(require('node:os').
 const LOG = path.join(BASE, 'bot.log');
 fs.mkdirSync(BASE, { recursive: true });
 
-if (!process.env.DAAB_CHILD) {
+// --self-test runs in this process (no detached relaunch) so the caller
+// gets its exit code; see src/selftest.js.
+const selfTest = userArgs.some(a => a === '--self-test' || a.startsWith('--self-test='));
+
+if (!process.env.DAAB_CHILD && !selfTest) {
   try { if (fs.statSync(LOG).size > 2 * 1024 * 1024) fs.renameSync(LOG, LOG + '.old'); } catch {}
   const out = fs.openSync(LOG, 'a');
   fs.writeSync(out, `\n=== ${new Date().toISOString()} start ${userArgs.join(' ')}\n`);
@@ -70,8 +74,9 @@ function extract() {
     if (!fs.existsSync(path.join(root, '.complete'))) throw e;
   }
 
-  // Drop unpacked copies of older builds (skip any that are in use).
-  for (const name of fs.readdirSync(path.join(BASE, 'app'))) {
+  // Drop unpacked copies of older builds (skip any that are in use). Not
+  // during a self-test: the installed copy may be running from one of them.
+  if (!selfTest) for (const name of fs.readdirSync(path.join(BASE, 'app'))) {
     if (name !== hash) try { fs.rmSync(path.join(BASE, 'app', name), { recursive: true, force: true }); } catch {}
   }
   return root;

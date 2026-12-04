@@ -61,6 +61,27 @@ const shims = {
       /sodium-native/.test(a.importer) ? { path: 'sodium', namespace: 'shim' } : undefined);
     // The terminal setup wizard needs a console; the exe has none.
     b.onResolve({ filter: /\/wizard\/wizard$/ }, () => ({ path: 'wizard', namespace: 'shim' }));
+    // prism-media finds its Opus encoder with require(name) over a list of
+    // candidates. A computed require is invisible to the bundler, so in the exe
+    // it found nothing ("Cannot find module '@discordjs/opus'") and streaming
+    // failed. Replace the loader with literal requires the shims above can see.
+    b.onLoad({ filter: /prism-media[\\/]src[\\/]util[\\/]loader\.js$/ }, () => ({
+      loader: 'js',
+      contents: `
+        const bundled = { '@discordjs/opus': () => require('@discordjs/opus') };
+        exports.require = function loader(list) {
+          const errorLog = [];
+          for (const [name, fn] of list) {
+            try {
+              if (!bundled[name]) throw new Error(name + ' is not bundled');
+              const data = fn(bundled[name]());
+              data.name = name;
+              return data;
+            } catch (e) { errorLog.push(e); }
+          }
+          throw new Error(errorLog.join('\\n'));
+        };`,
+    }));
     b.onLoad({ filter: /.*/, namespace: 'shim' }, a => ({
       loader: 'js',
       contents: {
@@ -162,6 +183,22 @@ const shims = {
   fs.closeSync(fd);
 
   fs.rmSync(WORK, { recursive: true, force: true });
+
+  // Run the finished exe's self-test: Opus encoding through the bundled
+  // shims, DAVE, encryption, the helper. A build that can't stream never ships.
+  const report = path.join(DIST, 'self-test.json');
+  fs.rmSync(report, { force: true });
+  let code = 0;
+  try { execFileSync(OUT, [`--self-test=${report}`], { timeout: 60_000, windowsHide: true }); }
+  catch (e) { code = e.status ?? 1; }
+  const res = fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : { ok: false, results: [] };
+  for (const r of res.results) console.log(`  self-test ${r.ok ? 'ok  ' : 'FAIL'} ${r.name.padEnd(17)} ${r.ok ? r.info : r.error}`);
+  if (!res.ok || code !== 0) {
+    fs.rmSync(OUT, { force: true });
+    throw new Error(`self-test failed (exit ${code}); the exe was deleted so it can't be shipped by mistake`);
+  }
+  fs.rmSync(report, { force: true });
+
   console.log(`built ${path.relative(ROOT, OUT)} (${mb(fs.statSync(OUT).size)}; the Node runtime alone is ${mb(fs.statSync(process.execPath).size)})`);
 })().catch(e => { console.error(e); process.exit(1); });
 

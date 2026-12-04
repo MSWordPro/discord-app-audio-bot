@@ -155,3 +155,45 @@ test('other capture errors still leave the channel', async () => {
   assert.equal(svc.status, 'idle');
   assert.equal(conn.destroyed, true);
 });
+
+// ── a join that fails halfway must not leak ─────────────────────────────────
+
+test('join releases the capture and leaves voice when wiring the stream fails', async () => {
+  const conn = fakeConnection();
+  const svc = new AudioSessionService({
+    connect: async () => conn,
+    attach: () => { throw new Error("Cannot find module '@discordjs/opus'"); },
+  });
+  const cap = fakeCapture();
+  svc._startCapture = async () => cap;
+  Object.assign(state, { targetPid: 100, targetName: 'Chrome', targetExe: 'chrome' });
+
+  await assert.rejects(svc.join({ id: '1', guild: {} }), /@discordjs\/opus/);
+  assert.equal(cap.stopped, true, 'capture stopped (restores the app volume on this PC)');
+  assert.equal(conn.destroyed, true, 'left the voice channel');
+  assert.equal(svc.status, 'idle');
+  assert.equal(state.connection, null);
+  assert.equal(state.capture, null);
+});
+
+test('join leaves voice when the capture cannot start', async () => {
+  const conn = fakeConnection();
+  const svc = new AudioSessionService({ connect: async () => conn });
+  svc._startCapture = async () => { throw new Error('ActivateAudioInterface failed: 0x88890004'); };
+  Object.assign(state, { targetPid: 100, targetName: 'Chrome', targetExe: 'chrome' });
+
+  await assert.rejects(svc.join({ id: '1', guild: {} }), /0x88890004/);
+  assert.equal(conn.destroyed, true);
+  assert.equal(svc.status, 'idle');
+});
+
+test('a source swap that fails to wire releases the new capture', async () => {
+  const { svc } = streamingSession({ procs: () => [] });
+  const cap = fakeCapture();
+  svc._startCapture = async () => cap;
+  svc._attach = () => { throw new Error('encoder failed'); };
+
+  await assert.rejects(svc.setTarget(200, 'Spotify', { exe: 'Spotify' }), /encoder failed/);
+  assert.equal(cap.stopped, true);
+  assert.equal(svc.status, 'connected', 'still in the channel, ready for another try');
+});

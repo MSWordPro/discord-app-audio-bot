@@ -37,15 +37,29 @@ function chooseCandidate(procs) {
   return pool.find(p => p.title) ?? (pool.length === 1 ? pool[0] : null);
 }
 
+async function connectToChannel(channel) {
+  const connection = joinVoiceChannel({
+    channelId: channel.id,
+    guildId: channel.guild.id,
+    adapterCreator: channel.guild.voiceAdapterCreator,
+    selfDeaf: false,
+    selfMute: false,
+  });
+  await waitForReady(connection); // destroys the connection itself on timeout
+  return connection;
+}
+
 class AudioSessionService {
   constructor({
     findProcesses = listProcesses,
     attach = attachCaptureToConnection,
+    connect = connectToChannel,
     pollMs = WAIT_POLL_MS,
     waitLimitMs = WAIT_LIMIT_MS,
   } = {}) {
     this._findProcesses = findProcesses;
     this._attach = attach;
+    this._connect = connect;
     this._pollMs = pollMs;
     this._waitLimitMs = waitLimitMs;
     this._waiter = null;           // { timer, deadline } while status === 'waiting'
@@ -96,25 +110,23 @@ class AudioSessionService {
 
         // Connect first, then start capture once the connection is Ready —
         // capturing earlier would just pile up stale audio during the handshake.
-        const connection = joinVoiceChannel({
-          channelId: channel.id,
-          guildId: channel.guild.id,
-          adapterCreator: channel.guild.voiceAdapterCreator,
-          selfDeaf: false,
-          selfMute: false,
-        });
+        const connection = await this._connect(channel); // destroys itself on timeout
 
-        await waitForReady(connection); // destroys the connection itself on timeout
-
-        let capture;
+        // Anything failing from here on must release what was started: a
+        // leaked capture keeps the app turned down on this PC ("Silent on
+        // this PC") and a leaked connection leaves the bot sitting in voice.
+        let capture = null;
+        let wired;
         try {
           capture = await this._startCapture(state.targetPid);
+          wired = this._attach(connection, capture.stream);
         } catch (err) {
+          if (capture) await capture.stop().catch(() => {});
           try { connection.destroy(); } catch (_) {}
           throw err;
         }
 
-        const { player, subscription, stats } = this._attach(connection, capture.stream);
+        const { player, subscription, stats } = wired;
 
         state.connection = connection;
         state.player = player;
@@ -281,7 +293,14 @@ class AudioSessionService {
   // Start capture on `pid` and wire it into the existing connection.
   async _attachLocked(connection, pid) {
     const capture = await this._startCapture(pid);
-    const { player, subscription, stats } = this._attach(connection, capture.stream);
+    let wired;
+    try {
+      wired = this._attach(connection, capture.stream);
+    } catch (err) {
+      await capture.stop().catch(() => {}); // never leave a capture (and its duck) running
+      throw err;
+    }
+    const { player, subscription, stats } = wired;
     state.capture = capture;
     state.player = player;
     this._subscription = subscription;

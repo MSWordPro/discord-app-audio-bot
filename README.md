@@ -129,7 +129,7 @@ The window's server binds to `127.0.0.1` only and requires a per-launch access k
 npm test
 ```
 
-Node's built-in test runner, no extra dependencies: the live buffer (pre-buffer, frame alignment, drop-oldest cap), gain, limiter and auto-level, meter, preferences, follow-me and leave-when-empty, and the session's wait-and-re-attach logic.
+Node's built-in test runner, no extra dependencies: the live buffer (pre-buffer, frame alignment, drop-oldest cap), gain, limiter and auto-level, meter, preferences, follow-me and leave-when-empty, the session's wait-and-re-attach logic and its cleanup when a join fails halfway, and the stream bitrate on the real Opus encoder. The exe build also runs a self-test on the finished exe (see BUILD.md).
 
 ---
 
