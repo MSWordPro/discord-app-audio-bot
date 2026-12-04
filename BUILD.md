@@ -49,3 +49,19 @@ Expected: a base64 string, e.g. `AQAAANCMnd8BFdERjHoAwE/Cl...` (the payload trav
 - Icon extraction and the tray glyph use the `System.Drawing.Common` package. Don't switch to WinForms (`UseWindowsForms`): it pulls in the WindowsDesktop runtime and doubled the helper from 35 to 68 MB plus five WPF DLLs. The tray is plain Win32 (`Shell_NotifyIcon`) in `UiCommands.cs`.
 - Subcommands: `list-processes`, `capture`, `pick-window`, `dpapi`, `icons` (exe paths on stdin → base64 PNGs), `tray` (notification-area icon; `open`/`quit` on stdout, `tip <text>`/`live 0|1` on stdin, exits on stdin EOF). An older helper without `icons`/`tray` still works: the bot falls back to PowerShell for icons and runs without a tray icon.
 - For a quicker debug build without trimming or single-file bundling: `dotnet build native\AudioCapture\AudioCapture.csproj -c Debug`
+
+---
+
+## Single-file exe (for sharing)
+
+```
+npm install
+npm run build:exe
+```
+
+Output: `dist\DiscordAppAudioBot.exe` (~120 MB): the Node runtime, the app, production `node_modules` and `native\bin\AudioCapture.exe` in one file (a Node single executable application, `scripts/build-exe.js` + `scripts/sea-main.js`). Needs the helper built first.
+
+- Only `src/`, `package.json`, the helper and production dependencies go in — nothing from `%APPDATA%`, so no token, server or channel IDs. Each person who runs it does setup in the window, and their token is encrypted for their own Windows account.
+- On launch it unpacks once per build to `%LOCALAPPDATA%\DiscordAppAudioBot\app\<hash>` (older builds are removed) and logs to `%LOCALAPPDATA%\DiscordAppAudioBot\bot.log`.
+- The exe is patched to the GUI subsystem, so there is no console; it relaunches itself detached with output going to the log. `--no-window` starts it in the tray only. "Start when I sign in" points the Run entry at the exe itself.
+- It is unsigned (injecting the app breaks node.exe's signature), so SmartScreen warns on first run (More info → Run anyway). It has the default Node icon.

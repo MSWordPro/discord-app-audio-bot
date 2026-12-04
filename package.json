@@ -7,7 +7,8 @@
     "start": "node src/index.js",
     "setup": "node src/index.js --setup",
     "deploy-commands": "node src/bot/deploy-commands.js",
-    "test": "node --test"
+    "test": "node --test",
+    "build:exe": "node scripts/build-exe.js"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -36,5 +37,8 @@
   "os": [
     "win32"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "postject": "^1.0.0-alpha.6"
+  }
 }

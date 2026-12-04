@@ -1,10 +1,7 @@
 @echo off
-rem Starts the bot and opens its app window. This console stays minimized;
-rem use "Quit bot" in the app window (or close this console) to stop it.
+rem Starts the bot with no console and opens its app window.
+rem To stop it: Quit bot in the window, or right-click the tray icon > Quit bot.
 cd /d "%~dp0"
-if "%1"=="min" goto run
-start "Discord App Audio Bot" /min "%~f0" min
-exit /b
-:run
-call npm start
-if errorlevel 1 pause
+where node >nul 2>nul || (echo Node.js is not installed. Run install.bat first. & pause & exit /b 1)
+if not exist node_modules (echo Dependencies are missing. Run install.bat first. & pause & exit /b 1)
+wscript "%~dp0start-hidden.vbs"

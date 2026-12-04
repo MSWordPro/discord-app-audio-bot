@@ -1041,7 +1041,7 @@ function connect() {
   };
 }
 
-function showClosed(title = 'The bot has stopped', text = 'You can close this window. Start the bot again with start.bat.') {
+function showClosed(title = 'The bot has stopped', text = 'You can close this window. Start the bot again to reopen it.') {
   stopped = true;
   closeSheet?.();
   document.body.replaceChildren(h('div', { class: 'closed' }, h('div', {}, h('h1', {}, title), h('p', {}, text))));
@@ -1059,7 +1059,7 @@ $('btn-quit').addEventListener('click', async () => {
 if (!KEY) {
   fill($('main'), h('div', { class: 'closed' }, h('div', {},
     h('h1', {}, 'Open this window from the bot'),
-    h('p', {}, 'Start the bot with start.bat. It opens this window with the access key it needs.'))));
+    h('p', {}, 'Start the bot again. It opens this window with the access key it needs.'))));
   $('bot-sub').textContent = 'No access key';
 } else {
   refresh();

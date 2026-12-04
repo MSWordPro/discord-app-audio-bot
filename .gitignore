@@ -11,3 +11,4 @@ native/bin/*.exe
 # C# build artifacts
 native/AudioCapture/bin/
 native/AudioCapture/obj/
+dist/

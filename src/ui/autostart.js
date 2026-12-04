@@ -2,7 +2,8 @@
 
 // "Start when I sign in to Windows": a value under
 // HKCU\Software\Microsoft\Windows\CurrentVersion\Run that runs
-// start-hidden.vbs (no console, no window; the bot lives in the tray).
+// start-hidden.vbs — or, in the single-file build, the exe itself (DAAB_EXE) —
+// with --no-window (no console, no window; the bot lives in the tray).
 // reg.exe is called with an argument array — never through a shell.
 
 const { execFile } = require('child_process');
@@ -10,10 +11,12 @@ const path = require('path');
 
 const KEY   = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const VALUE = process.env.DAAB_RUN_VALUE || 'DiscordAppAudioBot'; // override for tests
-const SCRIPT = path.resolve(__dirname, '../../start-hidden.vbs');
+const TARGET = process.env.DAAB_EXE || path.resolve(__dirname, '../../start-hidden.vbs');
 
 function command() {
-  return `wscript.exe "${SCRIPT}"`;
+  return process.env.DAAB_EXE
+    ? `"${TARGET}" --no-window`
+    : `wscript.exe "${TARGET}" --no-window`;
 }
 
 function reg(args) {
@@ -26,7 +29,7 @@ function reg(args) {
 async function getAutostart() {
   const r = await reg(['query', KEY, '/v', VALUE]);
   if (!r.ok) return { enabled: false, current: false };
-  return { enabled: true, current: r.stdout.includes(SCRIPT) };
+  return { enabled: true, current: r.stdout.includes(TARGET) };
 }
 
 async function setAutostart(enabled) {
